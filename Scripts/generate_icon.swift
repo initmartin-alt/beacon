@@ -115,10 +115,10 @@ func renderIcon(size: Int) -> Data? {
         ctx.drawRadialGradient(
             ledGrad,
             startCenter: CGPoint(x: center.x - ledR * 0.18, y: center.y + ledR * 0.22),
-            startRadius: ledR * 0.04,
+            startRadius: 0,
             endCenter: center,
             endRadius: ledR * 1.05,
-            options: []
+            options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
         )
     }
     ctx.restoreGState()
