@@ -1,0 +1,7 @@
+.DS_Store
+.build/
+.swiftpm/
+Beacon.app/
+*.zip
+DerivedData/
+*.xcuserdata
