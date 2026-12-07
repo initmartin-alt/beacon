@@ -1,8 +1,9 @@
 import SwiftUI
 
 enum DockEdge: String, CaseIterable, Codable, Sendable {
-    case top
-    case bottom
+    case notch   // Fused directly into the physical MacBook Pro / Air hardware camera notch (flush at screen.frame.maxY)
+    case top     // Docked beneath menu bar on non-notch displays (or off-center top edge)
+    case bottom  // Docked flush to physical bottom bezel (screen.frame.minY)
     case floating
 }
 
@@ -65,7 +66,7 @@ struct LiquidIslandShape: InsettableShape {
 
         var p = Path()
 
-        if dockEdge == .top {
+        if dockEdge == .top || dockEdge == .notch {
             let topY = rect.minY
             let botY = rect.maxY
             let bR = min(freeR, max(2, bodyHeight - fillet - 1))
@@ -180,25 +181,28 @@ struct LiquidIslandShape: InsettableShape {
     }
 }
 
-/// Applies native macOS 26+ Liquid Glass (`glassEffect`) to any `Shape`, with a clean dark vibrancy fallback for macOS 14–15.
-struct LiquidDropletSurface: ViewModifier {
-    let shape: LiquidIslandShape
+/// Applies native macOS 26+ translucent Liquid Glass (`glassEffect`) to any Beacon shape
+/// without stacking an opaque backing fill underneath, so live optical refraction and specular rims shine through.
+struct LiquidDropletSurface<S: InsettableShape>: ViewModifier {
+    let shape: S
     let tint: Color
     let interactive: Bool
+    let isCompactGlass: Bool
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
         if reduceTransparency {
             content
-                .background(Color(red: 0.06, green: 0.065, blue: 0.08), in: shape)
+                .background(Color(red: 0.08, green: 0.085, blue: 0.10), in: shape)
                 .clipShape(shape)
+                .overlay(
+                    shape
+                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6)
+                        .allowsHitTesting(false)
+                )
         } else if #available(macOS 26.0, *) {
             content
-                .background {
-                    // Subtle obsidian backing ensures high contrast for the blazing HDR green LED over bright wallpapers
-                    shape.fill(tint)
-                }
                 .clipShape(shape)
                 .glassEffect(
                     interactive ? .regular.tint(tint).interactive() : .regular.tint(tint),
@@ -207,21 +211,48 @@ struct LiquidDropletSurface: ViewModifier {
         } else {
             content
                 .background {
-                    VisualEffectGlass(material: .hudWindow, blendingMode: .behindWindow)
-                        .overlay(tint)
-                        .clipShape(shape)
+                    VisualEffectGlass(
+                        material: isCompactGlass ? .popover : .hudWindow,
+                        blendingMode: .behindWindow
+                    )
+                    .overlay(tint)
+                    .clipShape(shape)
                 }
                 .clipShape(shape)
+                .overlay(
+                    shape
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(0.26),
+                                    Color.white.opacity(0.08),
+                                    Color.white.opacity(0.04)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.6
+                        )
+                        .allowsHitTesting(false)
+                )
         }
     }
 }
 
 extension View {
-    func liquidDropletSurface(
-        shape: LiquidIslandShape,
+    func liquidDropletSurface<S: InsettableShape>(
+        shape: S,
         tint: Color,
-        interactive: Bool = false
+        interactive: Bool = false,
+        isCompactGlass: Bool = false
     ) -> some View {
-        modifier(LiquidDropletSurface(shape: shape, tint: tint, interactive: interactive))
+        modifier(
+            LiquidDropletSurface(
+                shape: shape,
+                tint: tint,
+                interactive: interactive,
+                isCompactGlass: isCompactGlass
+            )
+        )
     }
 }

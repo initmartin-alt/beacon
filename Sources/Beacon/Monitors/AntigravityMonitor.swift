@@ -46,7 +46,10 @@ final class AntigravityMonitor {
             SELECT conversation_id, title, status, not_fully_idle, killed,
                    last_modified_time, workspace_uris
             FROM conversation_summaries
-            WHERE nesting_depth = 0 AND killed = 0
+            WHERE nesting_depth = 0
+              AND killed = 0
+              AND parent_conversation_id = ''
+              AND agent_name = ''
             ORDER BY last_modified_time DESC
             LIMIT 60
             """

@@ -74,6 +74,11 @@ struct SettingsPopoverView: View {
                     .controlSize(.mini)
                     .font(.system(size: 11.5))
 
+                Toggle("悬停自动展开（折叠态）", isOn: $settings.hoverToExpand)
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .font(.system(size: 11.5))
+
                 Toggle("有会话完成时自动展开列表", isOn: $settings.autoExpandOnReady)
                     .toggleStyle(.switch)
                     .controlSize(.mini)
@@ -81,12 +86,12 @@ struct SettingsPopoverView: View {
 
                 HStack(spacing: 6) {
                     Button(action: onDockToTopCenter) {
-                        Label("顶部灵动岛", systemImage: "dock.arrow.up.rectangle")
+                        Label(settings.currentScreenHasNotch ? "吸附到刘海" : "顶部灵动岛", systemImage: "dock.arrow.up.rectangle")
                             .font(.system(size: 10.5, weight: .medium))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 5)
                             .background(
-                                settings.dockEdge == .top ? Color.white.opacity(0.16) : Color.white.opacity(0.07),
+                                (settings.dockEdge == .notch || settings.dockEdge == .top) ? Color.white.opacity(0.16) : Color.white.opacity(0.07),
                                 in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                             )
                     }

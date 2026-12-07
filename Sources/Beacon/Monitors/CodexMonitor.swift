@@ -49,7 +49,10 @@ final class CodexMonitor {
         LEFT JOIN projects p ON t.project_id = p.id
         WHERE t.archived = 0
           AND t.attached_thread_parent_id IS NULL
+          AND t.agent_nickname IS NULL
+          AND t.agent_role IS NULL
           AND t.source NOT LIKE '{"subagent%'
+          AND t.source != 'exec'
         ORDER BY t.updated_at_ms DESC
         LIMIT 60
         """

@@ -266,6 +266,7 @@ final class SessionCoordinator: ObservableObject {
         // If collapsed and a new session just finished (or demo preview turned on), proactively bloom open!
         let hasDemoReady = newlyReadyIds.contains(where: { $0.hasPrefix("demo:") })
         if settings.autoExpandOnReady && settings.isCompact && !newlyReadyIds.isEmpty && (!wasInitialPoll || hasDemoReady) {
+            settings.isHoverPeeking = false
             settings.isCompact = false
         }
     }

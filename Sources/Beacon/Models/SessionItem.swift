@@ -66,6 +66,19 @@ struct SessionItem: Identifiable, Equatable, Sendable {
     /// True when this session is a synthetic preview entry from Settings
     var isDemo: Bool = false
 
+    /// Clean display name for project folders (strips cosmetic leading `#` / `## ` sorting prefixes).
+    var displayProjectName: String? {
+        guard let raw = projectName?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        var cleaned = raw
+        while cleaned.hasPrefix("#") {
+            cleaned.removeFirst()
+        }
+        cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? raw : cleaned
+    }
+
     /// Sort priority: Ready (HDR Green) first, then Waiting, then Running; newest first within each group.
     static func sortOrder(_ lhs: SessionItem, _ rhs: SessionItem) -> Bool {
         if lhs.status != rhs.status {

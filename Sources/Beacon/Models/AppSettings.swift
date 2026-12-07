@@ -40,6 +40,7 @@ final class AppSettings: ObservableObject {
         static let allSpaces = "beacon.allSpaces"
         static let isCompact = "beacon.isCompact"
         static let autoExpandOnReady = "beacon.autoExpandOnReady"
+        static let hoverToExpand = "beacon.hoverToExpand"
         static let recencyWindow = "beacon.recencyWindow"
         static let magneticSnap = "beacon.magneticSnap"
         static let dockEdge = "beacon.v2.dockEdge"
@@ -71,6 +72,23 @@ final class AppSettings: ObservableObject {
     /// Automatically bloom open from compact pill mode whenever a new session finishes (HDR green).
     @Published var autoExpandOnReady: Bool {
         didSet { defaults.set(autoExpandOnReady, forKey: Keys.autoExpandOnReady) }
+    }
+
+    /// Hovering over the collapsed Dynamic Island pill temporarily peeks the full list open,
+    /// and folds smoothly back when the pointer moves away.
+    @Published var hoverToExpand: Bool {
+        didSet { defaults.set(hoverToExpand, forKey: Keys.hoverToExpand) }
+    }
+
+    /// Ephemeral hover-peek state active while `isCompact == true` and pointer is hovering the droplet.
+    @Published var isHoverPeeking: Bool = false
+
+    /// Ephemeral flag tracking whether the Settings popover is open (pauses hover auto-collapse).
+    @Published var isSettingsPopoverOpen: Bool = false
+
+    /// Effective visual state: expanded if pinned open (`!isCompact`) OR temporarily hover-peeking.
+    var isVisuallyCompact: Bool {
+        isCompact && !isHoverPeeking
     }
 
     @Published var magneticSnap: Bool {
@@ -113,6 +131,11 @@ final class AppSettings: ObservableObject {
     @Published var currentScreenPotentialEDR: CGFloat = 1.0
     @Published var currentScreenName: String = ""
 
+    /// Hardware camera notch dimensions on the current screen (e.g. 185×32pt on 14" MacBook Pro).
+    @Published var currentScreenHasNotch: Bool = false
+    @Published var currentScreenNotchWidth: CGFloat = 185
+    @Published var currentScreenNotchHeight: CGFloat = 32
+
     /// Temporarily snoozed session IDs mapped to the `updatedAt` timestamp at which they were hidden.
     @Published var snoozedSessions: [String: Date] = [:]
 
@@ -131,6 +154,9 @@ final class AppSettings: ObservableObject {
 
         let savedAutoExpand = defaults.object(forKey: Keys.autoExpandOnReady) as? Bool
         self.autoExpandOnReady = savedAutoExpand ?? true
+
+        let savedHoverExpand = defaults.object(forKey: Keys.hoverToExpand) as? Bool
+        self.hoverToExpand = savedHoverExpand ?? true
 
         let savedSnap = defaults.object(forKey: Keys.magneticSnap) as? Bool
         self.magneticSnap = savedSnap ?? true

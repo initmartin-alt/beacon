@@ -26,6 +26,17 @@ struct VisualEffectGlass: NSViewRepresentable {
     }
 }
 
+// MARK: - Stage Interactive Geometry (Reported to AppKit Hit-Testing & Hover Engine)
+
+struct StageInteractiveGeometry: Equatable {
+    /// Visible glass surface bounds in SwiftUI top-down stage coordinates (origin = top-left of 520×520 stage).
+    let visibleRect: CGRect
+    /// All click- and hover-active rects in SwiftUI top-down stage coordinates (everything outside clicks straight through).
+    let interactiveRects: [CGRect]
+    /// Vertical distance from stage top edge to the visible surface top edge (non-zero when suspended beneath hardware notch).
+    let topInset: CGFloat
+}
+
 // MARK: - Direct-Manipulation Physics Drag & Click Surface
 
 struct DragInteractionCallbacks {
@@ -125,7 +136,6 @@ final class MagneticDragNSView: NSView {
         let dt = max(0.016, endT - ref.t)
         let vx = (endPt.x - ref.pt.x) / CGFloat(dt)
         let vy = (endPt.y - ref.pt.y) / CGFloat(dt)
-        // Clamp extreme trackpad spikes cleanly
         let maxV: CGFloat = 2400
         return CGPoint(
             x: max(-maxV, min(maxV, vx)),
@@ -157,13 +167,49 @@ struct MagneticDragSurface: NSViewRepresentable {
     }
 }
 
-// MARK: - Liquid Droplet Dynamic Island Console
+// MARK: - Subtle Monochrome Header Icon Button (Hover-Activated)
+
+private struct HeaderIconButton: View {
+    let systemName: String
+    let isActive: Bool
+    let helpText: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(
+                    (isHovered || isActive)
+                        ? Color.white.opacity(0.92)
+                        : Color.white.opacity(0.46)
+                )
+                .frame(width: 24, height: 24)
+                .background(
+                    Color.white.opacity(isActive ? 0.14 : (isHovered ? 0.10 : 0.0)),
+                    in: Circle()
+                )
+        }
+        .buttonStyle(.plain)
+        .help(helpText)
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.12)) {
+                isHovered = hovering
+            }
+        }
+    }
+}
+
+// MARK: - Liquid Glass Dynamic Island & Floating Notch Pill Console
 
 struct ConsolePanelView: View {
     @ObservedObject var coordinator: SessionCoordinator
     @ObservedObject var settings: AppSettings
     let dragCallbacks: DragInteractionCallbacks
-    let onInteractiveSizeChange: (CGSize) -> Void
+    let onInteractiveGeometryChange: (StageInteractiveGeometry) -> Void
+    let onManualCollapse: () -> Void
     let onDockToTopCenter: () -> Void
     let onDockToBottom: () -> Void
     let onQuit: () -> Void
@@ -173,196 +219,417 @@ struct ConsolePanelView: View {
 
     // Fixed transparent stage dimensions — the NSWindow NEVER resizes on expand/collapse,
     // making upward/downward drift physically impossible.
-    // 72pt horizontal padding past the 336pt body (57pt past ear tips) & 80pt+ vertical padding guarantee
-    // the full Liquid Glass + ambient shadow feathers smoothly to 0% alpha with zero box clipping on pure white.
-    static let stageWidth: CGFloat = 480
+    static let stageWidth: CGFloat = 520
     static let stageHeight: CGFloat = 520
     static let earMargin: CGFloat = 15
 
-    static let expandedBodyWidth: CGFloat = 336
-    static let compactIdleBodyWidth: CGFloat = 178
-    static let compactActiveBodyWidth: CGFloat = 236
-    static let compactHeight: CGFloat = 38
+    // Notch-tucked floating Liquid Glass LED pill dimensions
+    static let notchDropGap: CGFloat = 6
+    static let notchPillHeight: CGFloat = 24
+    static let maxDirectPillLEDs: Int = 8
 
-    private static let headerHeight: CGFloat = 36
-    private static let rowHeight: CGFloat = 44
-    private static let emptyRowHeight: CGFloat = 46
+    // Expanded console & non-notch compact pill dimensions (8pt-aligned system)
+    static let expandedBodyWidth: CGFloat = 336
+    static let compactIdleBodyWidth: CGFloat = 152
+    static let compactHeight: CGFloat = 34
+
+    private static let headerHeight: CGFloat = 38
+    private static let rowHeight: CGFloat = 50
+    private static let emptyRowHeight: CGFloat = 52
     private static let maxVisibleRows: Int = 7
 
-    private var dropletBodyWidth: CGFloat {
-        if settings.isCompact {
-            return coordinator.sessions.isEmpty ? Self.compactIdleBodyWidth : Self.compactActiveBodyWidth
-        }
-        return Self.expandedBodyWidth
+    private var isVisuallyCompact: Bool {
+        settings.isVisuallyCompact
     }
 
-    private var dropletShapeWidth: CGFloat {
-        dropletBodyWidth + Self.earMargin * 2
+    private var isNotchFused: Bool {
+        settings.dockEdge == .notch && settings.adhesion > 0.35
     }
 
-    private var dropletHeight: CGFloat {
-        if settings.isCompact {
-            return Self.compactHeight
+    private var notchWidth: CGFloat {
+        max(160, settings.currentScreenNotchWidth)
+    }
+
+    private var notchHeight: CGFloat {
+        max(30, settings.currentScreenNotchHeight)
+    }
+
+    /// True when docked into the hardware notch, collapsed, and zero active/unread sessions exist:
+    /// the entire app tucks invisibly inside the physical camera notch so zero pixels clutter the desktop.
+    private var isNotchHiddenStandby: Bool {
+        isNotchFused && isVisuallyCompact && coordinator.sessions.isEmpty
+    }
+
+    /// Dynamic width of the translucent Liquid Glass LED pill suspended beneath the hardware notch.
+    /// Scales organically with the exact number of live LEDs (1 LED -> 30pt ... 8 LEDs -> 156pt).
+    private var notchPillWidth: CGFloat {
+        let count = coordinator.sessions.count
+        guard count > 0 else {
+            return min(136, notchWidth - 28)
         }
+        if count <= Self.maxDirectPillLEDs {
+            // Each 20pt LED canvas overlaps by 2pt (18pt pitch) + 12pt total horizontal glass padding
+            return CGFloat(count) * 18 + 12
+        } else {
+            // 7 LEDs + subtle tabular overflow count (+N), still strictly narrower than the 185pt hardware notch
+            return CGFloat(Self.maxDirectPillLEDs - 1) * 18 + 36
+        }
+    }
+
+    private var expandedPanelHeight: CGFloat {
         let count = coordinator.sessions.count
         if count == 0 {
             return Self.headerHeight + 1 + Self.emptyRowHeight + 8
         }
         let visibleCount = min(count, Self.maxVisibleRows)
-        return Self.headerHeight + 1 + CGFloat(visibleCount) * Self.rowHeight + 10
+        return Self.headerHeight + 1 + CGFloat(visibleCount) * Self.rowHeight + 12
     }
 
-    private var islandCornerRadius: CGFloat {
-        settings.isCompact ? 19 : 24
+    /// Width of the non-notch compact pill (`.top` / `.bottom` / `.floating`) — also scales cleanly with LED count.
+    private var nonNotchCompactBodyWidth: CGFloat {
+        let count = coordinator.sessions.count
+        guard count > 0 else { return Self.compactIdleBodyWidth }
+        let ledCount = min(count, 5)
+        let ledsW = CGFloat(ledCount) * 18 + 2
+        let summaryW: CGFloat = (coordinator.readyCount > 0 && coordinator.runningCount > 0) ? 74 : 46
+        return max(144, ledsW + summaryW + 46)
     }
 
-    private var islandShape: LiquidIslandShape {
+    private var nonNotchBodyWidth: CGFloat {
+        isVisuallyCompact ? nonNotchCompactBodyWidth : Self.expandedBodyWidth
+    }
+
+    private var nonNotchShapeWidth: CGFloat {
+        nonNotchBodyWidth + Self.earMargin * 2
+    }
+
+    private var nonNotchHeight: CGFloat {
+        isVisuallyCompact ? Self.compactHeight : expandedPanelHeight
+    }
+
+    // Active surface dimensions for the notch-suspended floating Liquid Glass view
+    private var notchSurfaceWidth: CGFloat {
+        if isNotchHiddenStandby {
+            return min(136, notchWidth - 28)
+        }
+        return isVisuallyCompact ? notchPillWidth : Self.expandedBodyWidth
+    }
+
+    private var notchSurfaceHeight: CGFloat {
+        if isNotchHiddenStandby {
+            return max(18, notchHeight - 10)
+        }
+        return isVisuallyCompact ? Self.notchPillHeight : expandedPanelHeight
+    }
+
+    private var notchSurfaceTopOffset: CGFloat {
+        isNotchHiddenStandby ? 4 : (notchHeight + Self.notchDropGap)
+    }
+
+    private var notchCornerRadius: CGFloat {
+        isVisuallyCompact ? (Self.notchPillHeight * 0.5) : 22
+    }
+
+    private var nonNotchCornerRadius: CGFloat {
+        isVisuallyCompact ? (Self.compactHeight * 0.5) : 22
+    }
+
+    private var nonNotchIslandShape: LiquidIslandShape {
         LiquidIslandShape(
             dockEdge: settings.dockEdge,
             adhesion: settings.adhesion,
-            cornerRadius: islandCornerRadius,
+            cornerRadius: nonNotchCornerRadius,
             earRadius: Self.earMargin
         )
     }
 
-    private var hasReady: Bool {
-        coordinator.readyCount > 0
+    /// Pure translucent smoked Liquid Glass tint (NO muddy green wash — lets the Metal HDR green LED remain the sole focal point).
+    private var pillGlassTint: Color {
+        Color(red: 0.04, green: 0.05, blue: 0.07).opacity(0.28)
     }
 
-    /// Deep obsidian liquid glass tint with subtle emerald ambient refraction when any session is ready/unread.
-    private var glassTint: Color {
-        if hasReady {
-            return Color(red: 0.025, green: 0.075, blue: 0.045).opacity(0.74)
-        }
-        return Color(red: 0.035, green: 0.040, blue: 0.052).opacity(0.76)
+    private var expandedGlassTint: Color {
+        Color(red: 0.035, green: 0.04, blue: 0.055).opacity(0.56)
+    }
+
+    private var activeNotchGlassTint: Color {
+        isVisuallyCompact ? pillGlassTint : expandedGlassTint
+    }
+
+    private var activeNonNotchGlassTint: Color {
+        isVisuallyCompact ? Color(red: 0.04, green: 0.05, blue: 0.07).opacity(0.38) : expandedGlassTint
     }
 
     /// Apple Dynamic Island elastic spring (or crisp fade when Reduce Motion is enabled).
     private var morphAnimation: Animation {
         reduceMotion
             ? .easeOut(duration: 0.16)
-            : .spring(response: 0.40, dampingFraction: 0.78)
+            : .spring(response: 0.38, dampingFraction: 0.80)
     }
 
     private var verticalAlignment: Alignment {
         settings.expandsUpward ? .bottom : .top
     }
 
-    private var ambientShadowOpacity: Double {
-        if #available(macOS 26.0, *) {
-            // Native Liquid Glass already draws optical depth; keep supplemental shadow ultra-subtle
-            return settings.adhesion > 0.5 ? 0.10 : 0.18
-        } else {
-            return settings.adhesion > 0.5 ? 0.32 : 0.42
+    private var currentInteractiveGeometry: StageInteractiveGeometry {
+        let stageW = Self.stageWidth
+        let stageH = Self.stageHeight
+
+        if isNotchFused {
+            let notchRect = CGRect(
+                x: (stageW - notchWidth) * 0.5,
+                y: 0,
+                width: notchWidth,
+                height: notchHeight
+            )
+
+            if isNotchHiddenStandby {
+                return StageInteractiveGeometry(
+                    visibleRect: notchRect,
+                    interactiveRects: [notchRect],
+                    topInset: 0
+                )
+            }
+
+            let surfaceW = notchSurfaceWidth
+            let surfaceH = notchSurfaceHeight
+            let topY = notchHeight + Self.notchDropGap
+            let surfaceX = (stageW - surfaceW) * 0.5
+            let visibleRect = CGRect(x: surfaceX, y: topY, width: surfaceW, height: surfaceH)
+
+            if isVisuallyCompact {
+                // Include the narrow 6pt vertical bridge directly above the LED pill so gliding down from the notch never drops hover,
+                // while leaving everything to the left & right of the pill 100% click-through!
+                let pillWithBridge = CGRect(
+                    x: surfaceX,
+                    y: notchHeight,
+                    width: surfaceW,
+                    height: Self.notchDropGap + surfaceH
+                )
+                return StageInteractiveGeometry(
+                    visibleRect: visibleRect,
+                    interactiveRects: [notchRect, pillWithBridge],
+                    topInset: topY
+                )
+            } else {
+                let notchBridge = CGRect(
+                    x: (stageW - notchWidth) * 0.5,
+                    y: 0,
+                    width: notchWidth,
+                    height: topY
+                )
+                return StageInteractiveGeometry(
+                    visibleRect: visibleRect,
+                    interactiveRects: [notchBridge, visibleRect],
+                    topInset: topY
+                )
+            }
         }
-    }
 
-    private var ambientShadowRadius: CGFloat {
-        if settings.isCompact { return 8 }
-        return settings.adhesion > 0.5 ? 10 : 14
-    }
-
-    private var ambientShadowYOffset: CGFloat {
-        if settings.adhesion > 0.5 { return 0 }
-        return settings.expandsUpward ? -2 : 4
+        // Non-notch modes (`.top`, `.bottom`, `.floating`)
+        let w = nonNotchShapeWidth
+        let h = nonNotchHeight
+        let x = (stageW - w) * 0.5
+        let y = settings.expandsUpward ? (stageH - h) : 0
+        let rect = CGRect(x: x, y: y, width: w, height: h)
+        return StageInteractiveGeometry(
+            visibleRect: rect,
+            interactiveRects: [rect],
+            topInset: 0
+        )
     }
 
     var body: some View {
         ZStack(alignment: verticalAlignment) {
             Color.clear
 
-            islandChassis
-                .frame(width: dropletShapeWidth, height: dropletHeight)
-                .scaleEffect(
-                    x: settings.isDragging ? 1.022 : 1.0,
-                    y: settings.isDragging ? 0.985 : 1.0,
-                    anchor: settings.expandsUpward ? .bottom : .top
-                )
-                .shadow(
-                    color: Color.black.opacity(ambientShadowOpacity),
-                    radius: ambientShadowRadius,
-                    x: 0,
-                    y: ambientShadowYOffset
-                )
-                .animation(morphAnimation, value: settings.isCompact)
-                .animation(morphAnimation, value: dropletHeight)
-                .animation(morphAnimation, value: dropletBodyWidth)
-                .animation(.spring(response: 0.34, dampingFraction: 0.76), value: settings.adhesion)
-                .animation(.spring(response: 0.24, dampingFraction: 0.75), value: settings.isDragging)
+            if isNotchFused {
+                notchModeStage
+            } else {
+                nonNotchModeStage
+            }
         }
         .frame(width: Self.stageWidth, height: Self.stageHeight, alignment: verticalAlignment)
         .preferredColorScheme(.dark)
         .onAppear {
-            reportInteractiveSize()
+            reportInteractiveGeometry()
         }
-        .onChange(of: dropletShapeWidth) { _, _ in reportInteractiveSize() }
-        .onChange(of: dropletHeight) { _, _ in reportInteractiveSize() }
-        .onChange(of: settings.expandsUpward) { _, _ in reportInteractiveSize() }
+        .onChange(of: currentInteractiveGeometry) { _, newGeometry in
+            onInteractiveGeometryChange(newGeometry)
+        }
+        .onChange(of: showSettings) { _, isOpen in
+            settings.isSettingsPopoverOpen = isOpen
+        }
     }
 
-    private func reportInteractiveSize() {
-        onInteractiveSizeChange(CGSize(width: dropletShapeWidth, height: dropletHeight))
+    private func reportInteractiveGeometry() {
+        onInteractiveGeometryChange(currentInteractiveGeometry)
     }
 
-    // MARK: - Liquid Droplet Chassis
+    // MARK: - Notch Mode: Invisible Tucked Body + Floating Translucent Liquid Glass LED Pill
 
-    private var islandChassis: some View {
-        ZStack(alignment: verticalAlignment) {
-            // Full-surface drag layer inside the droplet body
+    private var notchModeStage: some View {
+        let shape = RoundedRectangle(cornerRadius: notchCornerRadius, style: .continuous)
+
+        return ZStack(alignment: .top) {
+            // Invisible click/hover cradle tucked strictly inside the physical MacBook hardware notch
+            // (so clicking or hovering the notch ALWAYS opens Beacon even when 0 sessions are running)
             MagneticDragSurface(
                 callbacks: dragCallbacks,
-                onClick: settings.isCompact ? { settings.isCompact = false } : nil
+                onClick: isVisuallyCompact ? {
+                    settings.isHoverPeeking = false
+                    settings.isCompact = false
+                } : nil
+            )
+            .frame(width: notchWidth, height: notchHeight)
+
+            // Single continuous Liquid Glass surface suspended smoothly 6pt beneath the hardware notch:
+            // - 0 sessions + collapsed -> retracts invisibly INSIDE the hardware notch (0px on screen)
+            // - N sessions + collapsed -> petite translucent Liquid Glass LED pill whose width matches LED count
+            // - Expanded -> smoothly morphs in-place into the full translucent Liquid Glass console
+            ZStack(alignment: .top) {
+                MagneticDragSurface(
+                    callbacks: dragCallbacks,
+                    onClick: isVisuallyCompact ? {
+                        settings.isHoverPeeking = false
+                        settings.isCompact = false
+                    } : nil
+                )
+
+                if isVisuallyCompact {
+                    if !coordinator.sessions.isEmpty {
+                        floatingLEDPillContent
+                            .transition(.opacity)
+                    }
+                } else {
+                    expandedConsoleView
+                        .transition(.opacity)
+                }
+            }
+            .frame(width: notchSurfaceWidth, height: notchSurfaceHeight)
+            .liquidDropletSurface(
+                shape: shape,
+                tint: activeNotchGlassTint,
+                interactive: isVisuallyCompact && !isNotchHiddenStandby,
+                isCompactGlass: isVisuallyCompact
+            )
+            .shadow(
+                color: Color.black.opacity(isNotchHiddenStandby ? 0.0 : (isVisuallyCompact ? 0.22 : 0.30)),
+                radius: isVisuallyCompact ? 8 : 18,
+                x: 0,
+                y: isVisuallyCompact ? 3 : 8
+            )
+            .scaleEffect(
+                x: isNotchHiddenStandby ? 0.72 : (settings.isDragging ? 1.02 : 1.0),
+                y: isNotchHiddenStandby ? 0.65 : (settings.isDragging ? 0.985 : 1.0),
+                anchor: .top
+            )
+            .opacity(isNotchHiddenStandby ? 0.0 : 1.0)
+            .padding(.top, notchSurfaceTopOffset)
+            .allowsHitTesting(!isNotchHiddenStandby)
+            .animation(morphAnimation, value: isVisuallyCompact)
+            .animation(morphAnimation, value: isNotchHiddenStandby)
+            .animation(morphAnimation, value: notchSurfaceWidth)
+            .animation(morphAnimation, value: notchSurfaceHeight)
+            .animation(.spring(response: 0.24, dampingFraction: 0.76), value: settings.isDragging)
+        }
+    }
+
+    /// Pure micro-LED capsule content inside the floating translucent Liquid Glass pill beneath the notch.
+    private var floatingLEDPillContent: some View {
+        let items = coordinator.sessions
+        let directLimit = items.count > Self.maxDirectPillLEDs ? (Self.maxDirectPillLEDs - 1) : Self.maxDirectPillLEDs
+        let visibleItems = Array(items.prefix(directLimit))
+        let overflowCount = max(0, items.count - visibleItems.count)
+
+        return HStack(spacing: -2) {
+            ForEach(Array(visibleItems.enumerated()), id: \.element.id) { idx, item in
+                HDRIndicatorView(
+                    state: ledState(for: item.status),
+                    hdrBoost: settings.hdrBoost,
+                    phase: Float(idx) * 1.15,
+                    readySince: item.readySince
+                )
+                .frame(width: 20, height: 20)
+                .allowsHitTesting(false)
+            }
+
+            if overflowCount > 0 {
+                Text("+\(overflowCount)")
+                    .font(.system(size: 10, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.white.opacity(0.66))
+                    .padding(.leading, 4)
+                    .padding(.trailing, 2)
+                    .allowsHitTesting(false)
+            }
+        }
+        .padding(.horizontal, 5)
+        .frame(height: Self.notchPillHeight)
+        .allowsHitTesting(false)
+    }
+
+    // MARK: - Non-Notch Mode (Top / Bottom / Floating Liquid Droplet)
+
+    private var nonNotchModeStage: some View {
+        let shadowOpacity: Double = {
+            if #available(macOS 26.0, *) {
+                return settings.adhesion > 0.5 ? 0.14 : 0.22
+            } else {
+                return settings.adhesion > 0.5 ? 0.30 : 0.40
+            }
+        }()
+
+        return ZStack(alignment: verticalAlignment) {
+            MagneticDragSurface(
+                callbacks: dragCallbacks,
+                onClick: isVisuallyCompact ? {
+                    settings.isHoverPeeking = false
+                    settings.isCompact = false
+                } : nil
             )
 
             Group {
-                if settings.isCompact {
-                    compactPillView
-                        .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: settings.expandsUpward ? .bottom : .top)))
+                if isVisuallyCompact {
+                    nonNotchCompactPillView
+                        .transition(.opacity)
                 } else {
                     expandedConsoleView
-                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: settings.expandsUpward ? .bottom : .top)))
+                        .transition(.opacity)
                 }
             }
             .padding(.horizontal, Self.earMargin)
         }
-        .frame(width: dropletShapeWidth, height: dropletHeight)
-        .liquidDropletSurface(shape: islandShape, tint: glassTint, interactive: settings.isCompact)
-        .overlay(
-            // Optical Fresnel droplet specular rim
-            islandShape
-                .strokeBorder(
-                    LinearGradient(
-                        colors: rimGradientColors,
-                        startPoint: settings.expandsUpward ? .top : .bottom,
-                        endPoint: settings.expandsUpward ? .bottom : .top
-                    ),
-                    lineWidth: 0.85
-                )
-                .allowsHitTesting(false)
+        .frame(width: nonNotchShapeWidth, height: nonNotchHeight)
+        .liquidDropletSurface(
+            shape: nonNotchIslandShape,
+            tint: activeNonNotchGlassTint,
+            interactive: isVisuallyCompact,
+            isCompactGlass: isVisuallyCompact
         )
+        .scaleEffect(
+            x: settings.isDragging ? 1.02 : 1.0,
+            y: settings.isDragging ? 0.985 : 1.0,
+            anchor: settings.expandsUpward ? .bottom : .top
+        )
+        .shadow(
+            color: Color.black.opacity(shadowOpacity),
+            radius: isVisuallyCompact ? 9 : 16,
+            x: 0,
+            y: settings.adhesion > 0.5 ? 2 : (settings.expandsUpward ? -3 : 6)
+        )
+        .animation(morphAnimation, value: isVisuallyCompact)
+        .animation(morphAnimation, value: nonNotchHeight)
+        .animation(morphAnimation, value: nonNotchShapeWidth)
+        .animation(.spring(response: 0.34, dampingFraction: 0.78), value: settings.adhesion)
+        .animation(.spring(response: 0.24, dampingFraction: 0.76), value: settings.isDragging)
     }
 
-    private var rimGradientColors: [Color] {
-        if hasReady {
-            return [
-                Color(red: 0.38, green: 1.0, blue: 0.56).opacity(0.36),
-                Color.white.opacity(0.14),
-                Color.white.opacity(0.05)
-            ]
-        }
-        return [
-            Color.white.opacity(0.26),
-            Color.white.opacity(0.10),
-            Color.white.opacity(0.03)
-        ]
-    }
-
-    // MARK: - Expanded Console
+    // MARK: - Expanded Console (Unified Apple Liquid Glass Craft)
 
     private var expandedConsoleView: some View {
         VStack(spacing: 0) {
             if settings.expandsUpward {
-                // Docked at bottom: session list blooms UPWARD above the anchored bottom control bar
                 if coordinator.sessions.isEmpty {
                     emptyStandbyRow
                 } else {
@@ -370,19 +637,18 @@ struct ConsolePanelView: View {
                 }
 
                 Rectangle()
-                    .fill(Color.white.opacity(0.075))
+                    .fill(Color.white.opacity(0.07))
                     .frame(height: 0.5)
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 14)
 
                 headerBar
             } else {
-                // Docked at top: control bar anchored flush at top edge, session list unfolds DOWNWARD
                 headerBar
 
                 Rectangle()
-                    .fill(Color.white.opacity(0.075))
+                    .fill(Color.white.opacity(0.07))
                     .frame(height: 0.5)
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 14)
 
                 if coordinator.sessions.isEmpty {
                     emptyStandbyRow
@@ -398,70 +664,49 @@ struct ConsolePanelView: View {
             MagneticDragSurface(callbacks: dragCallbacks)
 
             HStack(spacing: 8) {
-                // Subtle liquid edge-dock indicator dot / brand wordmark
-                HStack(spacing: 5) {
-                    if settings.dockEdge != .floating {
-                        Capsule()
-                            .fill(hasReady ? Color(red: 0.32, green: 0.96, blue: 0.50).opacity(0.8) : Color.white.opacity(0.28))
-                            .frame(width: 14, height: 3)
-                    }
-
-                    Text("BEACON")
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .tracking(1.3)
-                        .foregroundStyle(Color(white: 0.62))
-                }
-                .allowsHitTesting(false)
+                Text("Beacon")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.88))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .allowsHitTesting(false)
 
                 telemetrySummary
                     .allowsHitTesting(false)
 
-                Spacer(minLength: 4)
+                Spacer(minLength: 8)
 
-                // Collapse to Dynamic Island compact pill
-                Button {
-                    settings.isCompact = true
-                } label: {
-                    Image(systemName: settings.expandsUpward ? "chevron.down" : "chevron.up")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Color(white: 0.62))
-                        .frame(width: 24, height: 24)
-                        .background(Color.white.opacity(0.06), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .help("收起为灵动水滴条")
-
-                // Settings popover
-                Button {
-                    showSettings.toggle()
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(showSettings ? Color(white: 0.96) : Color(white: 0.62))
-                        .frame(width: 24, height: 24)
-                        .background(
-                            showSettings ? Color.white.opacity(0.14) : Color.white.opacity(0.06),
-                            in: Circle()
-                        )
-                }
-                .buttonStyle(.plain)
-                .help("HDR 亮度与灵动岛吸附设置")
-                .popover(isPresented: $showSettings, arrowEdge: settings.expandsUpward ? .bottom : .top) {
-                    SettingsPopoverView(
-                        settings: settings,
-                        onDockToTopCenter: {
-                            showSettings = false
-                            onDockToTopCenter()
-                        },
-                        onDockToBottom: {
-                            showSettings = false
-                            onDockToBottom()
-                        },
-                        onQuit: onQuit
+                HStack(spacing: 2) {
+                    HeaderIconButton(
+                        systemName: settings.expandsUpward ? "chevron.down" : "chevron.up",
+                        isActive: false,
+                        helpText: isNotchFused ? "收起为刘海悬浮灯丸" : "收起为灵动水滴条",
+                        action: onManualCollapse
                     )
+
+                    HeaderIconButton(
+                        systemName: "slider.horizontal.3",
+                        isActive: showSettings,
+                        helpText: "HDR 亮度与吸附设置",
+                        action: { showSettings.toggle() }
+                    )
+                    .popover(isPresented: $showSettings, arrowEdge: settings.expandsUpward ? .bottom : .top) {
+                        SettingsPopoverView(
+                            settings: settings,
+                            onDockToTopCenter: {
+                                showSettings = false
+                                onDockToTopCenter()
+                            },
+                            onDockToBottom: {
+                                showSettings = false
+                                onDockToBottom()
+                            },
+                            onQuit: onQuit
+                        )
+                    }
                 }
             }
-            .padding(.leading, 14)
+            .padding(.leading, 16)
             .padding(.trailing, 10)
         }
         .frame(height: Self.headerHeight)
@@ -470,29 +715,55 @@ struct ConsolePanelView: View {
     @ViewBuilder
     private var telemetrySummary: some View {
         let ready = coordinator.readyCount
-        let running = coordinator.runningCount
         let waiting = coordinator.waitingCount
+        let running = coordinator.runningCount
 
-        if ready == 0 && running == 0 && waiting == 0 {
-            Text("STANDBY")
-                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(Color(white: 0.42))
+        if ready == 0 && waiting == 0 && running == 0 {
+            Text("待命")
+                .font(.system(size: 11, weight: .regular))
+                .foregroundStyle(Color.white.opacity(0.36))
+                .lineLimit(1)
+                .fixedSize()
         } else {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 if ready > 0 {
-                    Text("\(ready) DONE")
-                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(Color(red: 0.36, green: 0.98, blue: 0.54))
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(Color(red: 0.28, green: 0.92, blue: 0.48))
+                            .frame(width: 5, height: 5)
+                        Text("\(ready) 完成")
+                            .font(.system(size: 11, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.white.opacity(0.76))
+                    }
+                    .lineLimit(1)
+                    .fixedSize()
                 }
                 if waiting > 0 {
-                    Text("\(waiting) WAIT")
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Color(red: 0.98, green: 0.50, blue: 0.24))
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(Color(red: 0.98, green: 0.52, blue: 0.28))
+                            .frame(width: 5, height: 5)
+                        Text("\(waiting) 等待")
+                            .font(.system(size: 11, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.white.opacity(0.68))
+                    }
+                    .lineLimit(1)
+                    .fixedSize()
                 }
                 if running > 0 {
-                    Text("\(running) RUN")
-                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(Color(red: 0.92, green: 0.68, blue: 0.28))
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(Color(red: 0.95, green: 0.68, blue: 0.24))
+                            .frame(width: 5, height: 5)
+                        Text("\(running) 运行")
+                            .font(.system(size: 11, weight: .regular))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.white.opacity(0.52))
+                    }
+                    .lineLimit(1)
+                    .fixedSize()
                 }
             }
         }
@@ -504,22 +775,22 @@ struct ConsolePanelView: View {
 
             HStack(spacing: 8) {
                 HDRIndicatorView(state: .idle, hdrBoost: settings.hdrBoost, phase: 0, readySince: nil)
-                    .frame(width: 26, height: 26)
+                    .frame(width: 28, height: 28)
                     .allowsHitTesting(false)
 
                 Text("全部已读 · 等待会话运行")
-                    .font(.system(size: 11.5, weight: .regular))
-                    .foregroundStyle(Color(white: 0.50))
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(Color.white.opacity(0.52))
 
                 Spacer()
 
                 Text("Codex · AGY")
-                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(Color(white: 0.36))
+                    .font(.system(size: 10.5, weight: .regular))
+                    .foregroundStyle(Color.white.opacity(0.32))
             }
             .allowsHitTesting(false)
-            .padding(.leading, 10)
-            .padding(.trailing, 14)
+            .padding(.leading, 12)
+            .padding(.trailing, 16)
         }
         .frame(height: Self.emptyRowHeight)
         .padding(.vertical, 4)
@@ -540,14 +811,14 @@ struct ConsolePanelView: View {
 
                 if index < items.count - 1 {
                     Rectangle()
-                        .fill(Color.white.opacity(0.06))
+                        .fill(Color.white.opacity(0.065))
                         .frame(height: 0.5)
-                        .padding(.leading, 44)
-                        .padding(.trailing, 14)
+                        .padding(.leading, 48)
+                        .padding(.trailing, 16)
                 }
             }
         }
-        .padding(.vertical, 5)
+        .padding(.vertical, 6)
 
         return Group {
             if items.count > Self.maxVisibleRows {
@@ -560,56 +831,83 @@ struct ConsolePanelView: View {
         }
     }
 
-    // MARK: - Compact Dynamic Island Pill
+    // MARK: - Compact Pill (Non-Notch / Bottom / Floating)
 
-    private var compactPillView: some View {
+    private var nonNotchCompactPillView: some View {
         ZStack {
             MagneticDragSurface(
                 callbacks: dragCallbacks,
-                onClick: { settings.isCompact = false }
+                onClick: {
+                    settings.isHoverPeeking = false
+                    settings.isCompact = false
+                }
             )
 
             HStack(spacing: 6) {
                 if coordinator.sessions.isEmpty {
                     HDRIndicatorView(state: .idle, hdrBoost: settings.hdrBoost, phase: 0, readySince: nil)
-                        .frame(width: 22, height: 22)
+                        .frame(width: 20, height: 20)
                         .allowsHitTesting(false)
 
-                    Text("STANDBY")
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .tracking(0.8)
-                        .foregroundStyle(Color(white: 0.52))
+                    Text("Beacon")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.62))
+                        .lineLimit(1)
+                        .fixedSize()
                         .allowsHitTesting(false)
                 } else {
-                    HStack(spacing: -3) {
+                    HStack(spacing: -2) {
                         ForEach(Array(coordinator.sessions.prefix(5).enumerated()), id: \.element.id) { idx, item in
                             HDRIndicatorView(
-                                state: item.status == .ready ? .ready : (item.status == .waiting ? .waiting : .running),
+                                state: ledState(for: item.status),
                                 hdrBoost: settings.hdrBoost,
                                 phase: Float(idx) * 1.15,
                                 readySince: item.readySince
                             )
-                            .frame(width: 22, height: 22)
+                            .frame(width: 20, height: 20)
                             .allowsHitTesting(false)
                         }
                     }
                     .allowsHitTesting(false)
 
-                    telemetrySummary
-                        .allowsHitTesting(false)
+                    if coordinator.readyCount > 0 {
+                        Text("\(coordinator.readyCount) 完成")
+                            .font(.system(size: 11, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.white.opacity(0.78))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .allowsHitTesting(false)
+                    } else if coordinator.runningCount > 0 {
+                        Text("\(coordinator.runningCount) 运行")
+                            .font(.system(size: 11, weight: .regular))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.white.opacity(0.56))
+                            .lineLimit(1)
+                            .fixedSize()
+                            .allowsHitTesting(false)
+                    }
                 }
 
                 Spacer(minLength: 4)
 
                 Image(systemName: settings.expandsUpward ? "chevron.up" : "chevron.down")
                     .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(Color(white: 0.58))
-                    .frame(width: 20, height: 20)
+                    .foregroundStyle(Color.white.opacity(0.46))
+                    .frame(width: 18, height: 18)
                     .allowsHitTesting(false)
             }
             .padding(.leading, 10)
             .padding(.trailing, 10)
         }
         .frame(height: Self.compactHeight)
+    }
+
+    private func ledState(for status: SessionStatus) -> LEDVisualState {
+        switch status {
+        case .ready: return .ready
+        case .waiting: return .waiting
+        case .running: return .running
+        }
     }
 }

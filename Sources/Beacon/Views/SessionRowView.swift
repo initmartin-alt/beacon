@@ -31,7 +31,7 @@ struct SessionRowView: View {
             MagneticDragSurface(
                 callbacks: dragCallbacks,
                 onPressChanged: { pressed in
-                    withAnimation(.easeOut(duration: 0.09)) {
+                    withAnimation(.easeOut(duration: 0.08)) {
                         isPressed = pressed
                     }
                 },
@@ -39,36 +39,37 @@ struct SessionRowView: View {
             )
 
             HStack(spacing: 8) {
-                // Left: Hardware-accelerated Metal HDR/EDR micro-LED
+                // Left: Hardware-accelerated Metal HDR/EDR micro-LED (the single signature focal point)
                 HDRIndicatorView(
                     state: ledState,
                     hdrBoost: hdrBoost,
                     phase: phaseOffset,
                     readySince: item.readySince
                 )
-                .frame(width: 26, height: 26)
+                .frame(width: 28, height: 28)
                 .allowsHitTesting(false)
 
-                // Center: Session Title + Workbench & Project metadata
-                VStack(alignment: .leading, spacing: 2) {
+                // Center: Clean typographic hierarchy (Title -> Workbench · Project)
+                VStack(alignment: .leading, spacing: 2.5) {
                     Text(item.title)
-                        .font(.system(size: 12.5, weight: item.status == .ready ? .semibold : .medium))
-                        .foregroundStyle(item.status == .ready ? Color(white: 0.98) : Color(white: 0.85))
+                        .font(.system(size: 13, weight: item.status == .ready ? .medium : .regular))
+                        .foregroundStyle(item.status == .ready ? Color.white.opacity(0.95) : Color.white.opacity(0.76))
                         .lineLimit(1)
                         .truncationMode(.tail)
 
                     HStack(spacing: 5) {
                         Text(item.workbench.displayName)
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(Color(white: 0.58))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.50))
 
-                        if let project = item.projectName, !project.isEmpty {
+                        if let project = item.displayProjectName {
                             Text("·")
-                                .font(.system(size: 10))
-                                .foregroundStyle(Color(white: 0.36))
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(Color.white.opacity(0.28))
+
                             Text(project)
-                                .font(.system(size: 10.5, weight: .regular))
-                                .foregroundStyle(Color(white: 0.48))
+                                .font(.system(size: 11, weight: .regular))
+                                .foregroundStyle(Color.white.opacity(0.42))
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
@@ -76,58 +77,60 @@ struct SessionRowView: View {
                 }
                 .allowsHitTesting(false)
 
-                Spacer(minLength: 8)
+                Spacer(minLength: 10)
 
-                // Right: Relative timestamp or hover quick actions
+                // Right: Restrained tabular timestamp or monochrome hover quick actions
                 if isHovered {
                     HStack(spacing: 4) {
-                        Button(action: onOpen) {
-                            Image(systemName: "arrow.up.forward")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(Color(white: 0.86))
-                                .frame(width: 22, height: 22)
-                                .background(Color.white.opacity(0.11), in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .help("切换到 \(item.workbench.displayName)")
+                        RowHoverActionButton(
+                            systemName: "arrow.up.forward",
+                            helpText: "切换到 \(item.workbench.displayName)",
+                            isProminent: true,
+                            action: onOpen
+                        )
 
-                        Button(action: onSnooze) {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(Color(white: 0.62))
-                                .frame(width: 22, height: 22)
-                                .background(Color.white.opacity(0.08), in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .help("暂时隐藏此条目（下次更新自动恢复）")
+                        RowHoverActionButton(
+                            systemName: "xmark",
+                            helpText: "暂时隐藏此条目（下次更新自动恢复）",
+                            isProminent: false,
+                            action: onSnooze
+                        )
                     }
+                    .transition(.opacity)
                 } else {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 6) {
                         if item.status == .waiting {
-                            Text("WAIT")
-                                .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(Color(red: 0.98, green: 0.50, blue: 0.24))
+                            Text("等待")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(Color(red: 0.98, green: 0.56, blue: 0.34))
                         }
+
                         Text(item.formattedRelativeTime(relativeTo: now))
-                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .font(.system(size: 11, weight: .regular))
                             .monospacedDigit()
-                            .foregroundStyle(item.status == .ready ? Color(red: 0.44, green: 0.96, blue: 0.58) : Color(white: 0.48))
+                            .foregroundStyle(
+                                item.status == .ready
+                                    ? Color.white.opacity(0.54)
+                                    : Color.white.opacity(0.36)
+                            )
                     }
                     .allowsHitTesting(false)
+                    .transition(.opacity)
                 }
             }
-            .padding(.leading, 10)
-            .padding(.trailing, 14)
+            .padding(.leading, 12)
+            .padding(.trailing, 16)
         }
-        .frame(height: 44)
+        .frame(height: 50)
         .contentShape(Rectangle())
         .background(
+            // Frameless at rest (zero card-in-card slop); soft continuous highlight ONLY on hover or press
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(rowBackgroundColor)
+                .fill(rowHighlightColor)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
         )
-        .scaleEffect(isPressed ? 0.985 : 1.0)
+        .scaleEffect(isPressed ? 0.988 : 1.0)
         .onHover { hovering in
             withAnimation(.easeOut(duration: 0.14)) {
                 isHovered = hovering
@@ -135,16 +138,46 @@ struct SessionRowView: View {
         }
     }
 
-    private var rowBackgroundColor: Color {
+    private var rowHighlightColor: Color {
         if isPressed {
-            return Color.white.opacity(0.12)
+            return Color.white.opacity(0.13)
         }
         if isHovered {
-            return Color.white.opacity(0.085)
-        }
-        if item.status == .ready {
-            return Color(red: 0.06, green: 0.34, blue: 0.15).opacity(0.20)
+            return Color.white.opacity(0.08)
         }
         return Color.clear
+    }
+}
+
+private struct RowHoverActionButton: View {
+    let systemName: String
+    let helpText: String
+    let isProminent: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: isProminent ? 10 : 9.5, weight: .semibold))
+                .foregroundStyle(
+                    isHovered
+                        ? Color.white.opacity(0.96)
+                        : Color.white.opacity(isProminent ? 0.78 : 0.56)
+                )
+                .frame(width: 24, height: 24)
+                .background(
+                    Color.white.opacity(isHovered ? 0.18 : 0.09),
+                    in: Circle()
+                )
+        }
+        .buttonStyle(.plain)
+        .help(helpText)
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.12)) {
+                isHovered = hovering
+            }
+        }
     }
 }

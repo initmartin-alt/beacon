@@ -5,28 +5,134 @@ import Combine
 // MARK: - Fixed Click-Through Stage Hosting View
 
 final class BeaconStageHostingView<Content: View>: NSHostingView<Content> {
-    var interactiveSize: CGSize = CGSize(width: 266, height: 38)
-    var expandsUpward: Bool = false
+    var interactiveGeometry: StageInteractiveGeometry = StageInteractiveGeometry(
+        visibleRect: CGRect(x: 127, y: 0, width: 266, height: 38),
+        interactiveRects: [CGRect(x: 127, y: 0, width: 266, height: 38)],
+        topInset: 0
+    ) {
+        didSet {
+            if oldValue != interactiveGeometry {
+                refreshHoverTrackingAreas()
+            }
+        }
+    }
+    var onPointerHoverChanged: ((Bool) -> Void)?
+
+    private var hoverTrackingAreas: [NSTrackingArea] = []
+    private var appKitTrackingRects: [CGRect] = []
 
     override var mouseDownCanMoveWindow: Bool { false }
 
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let hitW = interactiveSize.width
-        let hitH = interactiveSize.height + 6
-        let hitX = (bounds.width - hitW) * 0.5
-        let hitY: CGFloat = expandsUpward ? 0 : (bounds.height - hitH)
-        let activeRect = CGRect(x: hitX, y: hitY, width: hitW, height: hitH)
+    /// Converts a SwiftUI top-down stage rectangle into AppKit bottom-up view coordinates.
+    private func toAppKitRect(_ topDownRect: CGRect) -> CGRect {
+        let h = bounds.height
+        return CGRect(
+            x: topDownRect.minX,
+            y: h - topDownRect.maxY,
+            width: topDownRect.width,
+            height: topDownRect.height
+        )
+    }
 
-        guard activeRect.contains(point) else {
+    private var activeAppKitHitRects: [CGRect] {
+        interactiveGeometry.interactiveRects.map { rect in
+            toAppKitRect(rect).insetBy(dx: -2, dy: -2).intersection(bounds)
+        }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard activeAppKitHitRects.contains(where: { $0.contains(point) }) else {
             return nil
         }
         return super.hitTest(point)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        refreshHoverTrackingAreas()
+    }
+
+    func refreshHoverTrackingAreas() {
+        for area in hoverTrackingAreas {
+            removeTrackingArea(area)
+        }
+        hoverTrackingAreas.removeAll()
+        appKitTrackingRects.removeAll()
+
+        guard bounds.width > 0, bounds.height > 0 else { return }
+
+        let localPointer: NSPoint? = window.map { convert($0.mouseLocationOutsideOfEventStream, from: nil) }
+
+        for topDownRect in interactiveGeometry.interactiveRects {
+            let rect = toAppKitRect(topDownRect).insetBy(dx: -4, dy: -4).intersection(bounds)
+            guard !rect.isNull, rect.width > 0, rect.height > 0 else { continue }
+            appKitTrackingRects.append(rect)
+
+            var options: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeAlways]
+            if let localPointer, rect.contains(localPointer) {
+                options.insert(.assumeInside)
+            }
+            let area = NSTrackingArea(rect: rect, options: options, owner: self, userInfo: nil)
+            addTrackingArea(area)
+            hoverTrackingAreas.append(area)
+        }
+    }
+
+    private func isPointerInsideAnyTrackingRect() -> Bool {
+        guard let window else { return false }
+        let localPt = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        return appKitTrackingRects.contains(where: { $0.contains(localPt) })
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        onPointerHoverChanged?(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        // When gliding seamlessly from the hardware notch down into the floating LED pill,
+        // mouseExited for area 1 fires while already inside area 2 — keep hover alive!
+        if isPointerInsideAnyTrackingRect() {
+            return
+        }
+        onPointerHoverChanged?(false)
+    }
+}
+
+// MARK: - Hardware Notch Geometry Detection
+
+struct HardwareNotchMetrics {
+    let width: CGFloat
+    let height: CGFloat
+    let centerX: CGFloat
+    let physicalTopY: CGFloat
+
+    static func detect(on screen: NSScreen?) -> HardwareNotchMetrics? {
+        guard let screen else { return nil }
+        let safeTop = screen.safeAreaInsets.top
+        guard safeTop > 0,
+              let auxLeft = screen.auxiliaryTopLeftArea,
+              let auxRight = screen.auxiliaryTopRightArea else {
+            return nil
+        }
+        let notchW = screen.frame.width - auxLeft.width - auxRight.width
+        guard notchW > 80 else { return nil }
+        let centerX = auxLeft.maxX + notchW * 0.5
+        return HardwareNotchMetrics(
+            width: notchW,
+            height: safeTop,
+            centerX: centerX,
+            physicalTopY: screen.frame.maxY
+        )
     }
 }
 
 // MARK: - Borderless Transparent Click-Through Stage Panel
 
 final class BeaconHUDPanel: NSPanel {
+    static let aboveMenuBarLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 3)
+
     init(contentRect: NSRect) {
         super.init(
             contentRect: contentRect,
@@ -36,8 +142,8 @@ final class BeaconHUDPanel: NSPanel {
         )
 
         isFloatingPanel = true
-        level = .statusBar
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        level = Self.aboveMenuBarLevel
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false // Shadow rendered along the organic LiquidIslandShape itself
@@ -166,7 +272,19 @@ final class BeaconAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     private var dragStartDropletBottomY: CGFloat = 0
     private var dragStartDockEdge: DockEdge = .floating
     private var dragDetachedFromEdge: Bool = true
-    private var currentInteractiveSize: CGSize = CGSize(width: 266, height: 38)
+    private var currentGeometry: StageInteractiveGeometry = StageInteractiveGeometry(
+        visibleRect: CGRect(x: 127, y: 0, width: 266, height: 38),
+        interactiveRects: [CGRect(x: 127, y: 0, width: 266, height: 38)],
+        topInset: 0
+    )
+
+    // Hover-to-peek state (when collapsed to compact pill)
+    private var hoverOpenTimer: Timer?
+    private var hoverCloseTimer: Timer?
+    private var hoverWatchdogTimer: Timer?
+    private var isPointerInsideDroplet: Bool = false
+    /// Prevents immediate re-opening right after user clicks collapse until cursor moves away first.
+    private var suppressHoverUntilExit: Bool = false
 
     private static let showPanelNotification = Notification.Name("com.martinwan.beacon.showPanel")
 
@@ -208,6 +326,7 @@ final class BeaconAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 
     func applicationWillTerminate(_ notification: Notification) {
         springAnimator.cancel()
+        cancelAllHoverTimers()
         coordinator.stop()
     }
 
@@ -231,11 +350,14 @@ final class BeaconAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             coordinator: coordinator,
             settings: settings,
             dragCallbacks: callbacks,
-            onInteractiveSizeChange: { [weak self] size in
-                self?.updateInteractiveSize(size)
+            onInteractiveGeometryChange: { [weak self] geometry in
+                self?.updateInteractiveGeometry(geometry)
+            },
+            onManualCollapse: { [weak self] in
+                self?.handleManualCollapse()
             },
             onDockToTopCenter: { [weak self] in
-                self?.snapToEdge(.top, centerHorizontally: true)
+                self?.snapToTopOrNotch()
             },
             onDockToBottom: { [weak self] in
                 self?.snapToEdge(.bottom, centerHorizontally: false)
@@ -248,7 +370,9 @@ final class BeaconAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         hostingView = BeaconStageHostingView(rootView: rootView)
         hostingView.sizingOptions = []
         hostingView.autoresizingMask = [.width, .height]
-        hostingView.expandsUpward = settings.expandsUpward
+        hostingView.onPointerHoverChanged = { [weak self] inside in
+            self?.handlePointerHoverChanged(inside: inside)
+        }
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
         panel.contentView = hostingView
@@ -256,10 +380,18 @@ final class BeaconAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         applyWindowBehavior()
     }
 
-    private func updateInteractiveSize(_ size: CGSize) {
-        currentInteractiveSize = size
-        hostingView?.interactiveSize = size
-        hostingView?.expandsUpward = settings.expandsUpward
+    private func updateInteractiveGeometry(_ geometry: StageInteractiveGeometry) {
+        currentGeometry = geometry
+        hostingView?.interactiveGeometry = geometry
+
+        // If user clicked Collapse and the pointer now sits outside the smaller collapsed LED pill/notch,
+        // clear the hover-suppression latch right away so the very next hover opens cleanly.
+        if suppressHoverUntilExit && settings.isVisuallyCompact {
+            if !isPointInsideInteractiveScreenRects(NSEvent.mouseLocation, padding: 6) {
+                suppressHoverUntilExit = false
+                isPointerInsideDroplet = false
+            }
+        }
     }
 
     /// Active docking bounds for a screen:
@@ -284,20 +416,44 @@ final class BeaconAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         if let saved = settings.savedStagePlacement {
             let targetScreen = screenContaining(point: CGPoint(x: saved.centerX, y: saved.anchorY)) ?? defaultScreen
             let sb = dockBounds(for: targetScreen)
-            let x = clampStageX(saved.centerX - stageSize.width * 0.5, on: sb)
+            let notch = HardwareNotchMetrics.detect(on: targetScreen)
+            applyNotchMetrics(notch)
 
             switch saved.dockEdge {
+            case .notch:
+                if let notch {
+                    settings.dockEdge = .notch
+                    settings.expandsUpward = false
+                    settings.adhesion = 1.0
+                    return CGPoint(x: round(notch.centerX - stageSize.width * 0.5), y: round(notch.physicalTopY - stageSize.height))
+                } else {
+                    let x = clampStageX(saved.centerX - stageSize.width * 0.5, on: sb)
+                    settings.dockEdge = .top
+                    settings.expandsUpward = false
+                    settings.adhesion = 1.0
+                    return CGPoint(x: x, y: sb.maxY - stageSize.height)
+                }
             case .top:
+                // Seamlessly upgrade top-center dock on a notched MacBook into true hardware notch fusion!
+                if let notch, abs(saved.centerX - notch.centerX) < 220 {
+                    settings.dockEdge = .notch
+                    settings.expandsUpward = false
+                    settings.adhesion = 1.0
+                    return CGPoint(x: round(notch.centerX - stageSize.width * 0.5), y: round(notch.physicalTopY - stageSize.height))
+                }
+                let x = clampStageX(saved.centerX - stageSize.width * 0.5, on: sb)
                 settings.dockEdge = .top
                 settings.expandsUpward = false
                 settings.adhesion = 1.0
                 return CGPoint(x: x, y: sb.maxY - stageSize.height)
             case .bottom:
+                let x = clampStageX(saved.centerX - stageSize.width * 0.5, on: sb)
                 settings.dockEdge = .bottom
                 settings.expandsUpward = true
                 settings.adhesion = 1.0
                 return CGPoint(x: x, y: sb.minY)
             case .floating:
+                let x = clampStageX(saved.centerX - stageSize.width * 0.5, on: sb)
                 settings.dockEdge = .floating
                 settings.expandsUpward = saved.expandsUpward
                 settings.adhesion = 0.0
@@ -308,7 +464,16 @@ final class BeaconAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             }
         }
 
-        // First launch: sleek Dynamic Island docked flush to top-center of main screen!
+        // First launch: if main screen has a hardware notch, fuse straight into the notch!
+        if let notch = HardwareNotchMetrics.detect(on: defaultScreen) {
+            applyNotchMetrics(notch)
+            settings.dockEdge = .notch
+            settings.expandsUpward = false
+            settings.adhesion = 1.0
+            return CGPoint(x: round(notch.centerX - stageSize.width * 0.5), y: round(notch.physicalTopY - stageSize.height))
+        }
+
+        applyNotchMetrics(nil)
         settings.dockEdge = .top
         settings.expandsUpward = false
         settings.adhesion = 1.0
@@ -317,31 +482,66 @@ final class BeaconAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         return CGPoint(x: round(centerX), y: round(topY))
     }
 
-    // MARK: - Droplet <-> Stage Coordinate Mapping
-
-    /// Returns the visible droplet's screen-space rectangle inside the fixed transparent stage.
-    private func currentDropletScreenRect() -> CGRect {
-        let stage = panel.frame
-        let w = currentInteractiveSize.width
-        let h = currentInteractiveSize.height
-        let x = stage.midX - w * 0.5
-        let y = settings.expandsUpward ? stage.minY : (stage.maxY - h)
-        return CGRect(x: x, y: y, width: w, height: h)
+    private func applyNotchMetrics(_ notch: HardwareNotchMetrics?) {
+        if let notch {
+            if !settings.currentScreenHasNotch { settings.currentScreenHasNotch = true }
+            if abs(settings.currentScreenNotchWidth - notch.width) > 0.5 { settings.currentScreenNotchWidth = notch.width }
+            if abs(settings.currentScreenNotchHeight - notch.height) > 0.5 { settings.currentScreenNotchHeight = notch.height }
+        } else {
+            if settings.currentScreenHasNotch { settings.currentScreenHasNotch = false }
+        }
     }
 
-    /// Computes stage window origin so the visible droplet sits at `(centerX, bottomY)` given `expandsUpward`.
-    private func stageOrigin(forDropletCenterX centerX: CGFloat, dropletBottomY: CGFloat, expandsUpward: Bool) -> CGPoint {
+    // MARK: - Droplet <-> Stage Coordinate Mapping
+
+    private var currentEffectiveTopInset: CGFloat {
+        if settings.dockEdge == .notch && settings.adhesion > 0.35 {
+            if settings.isVisuallyCompact && coordinator.sessions.isEmpty {
+                return 0
+            }
+            return max(30, settings.currentScreenNotchHeight) + ConsolePanelView.notchDropGap
+        }
+        return 0
+    }
+
+    private func stageTopDownRectToScreenRect(_ topDownRect: CGRect) -> CGRect {
+        let stage = panel.frame
+        let x = stage.minX + topDownRect.minX
+        let y = stage.maxY - topDownRect.maxY
+        return CGRect(x: x, y: y, width: topDownRect.width, height: topDownRect.height)
+    }
+
+    private func isPointInsideInteractiveScreenRects(_ screenPoint: CGPoint, padding: CGFloat) -> Bool {
+        currentGeometry.interactiveRects.contains { topDownRect in
+            stageTopDownRectToScreenRect(topDownRect)
+                .insetBy(dx: -padding, dy: -padding)
+                .contains(screenPoint)
+        }
+    }
+
+    /// Returns the visible glass pill/console's screen-space rectangle inside the fixed transparent stage.
+    private func currentDropletScreenRect() -> CGRect {
+        stageTopDownRectToScreenRect(currentGeometry.visibleRect)
+    }
+
+    /// Computes stage window origin so the visible glass surface sits at `(centerX, bottomY)`.
+    private func stageOrigin(
+        forDropletCenterX centerX: CGFloat,
+        dropletBottomY: CGFloat,
+        expandsUpward: Bool,
+        topInset: CGFloat = 0
+    ) -> CGPoint {
         let stageW = ConsolePanelView.stageWidth
         let stageH = ConsolePanelView.stageHeight
-        let h = currentInteractiveSize.height
+        let h = currentGeometry.visibleRect.height
         let stageX = centerX - stageW * 0.5
-        let stageY = expandsUpward ? dropletBottomY : (dropletBottomY + h - stageH)
+        let stageY = expandsUpward ? dropletBottomY : (dropletBottomY + h + topInset - stageH)
         return CGPoint(x: stageX, y: stageY)
     }
 
     private func clampStageX(_ stageX: CGFloat, on vf: CGRect) -> CGFloat {
         let stageW = ConsolePanelView.stageWidth
-        let bodyW = max(180, currentInteractiveSize.width - ConsolePanelView.earMargin * 2)
+        let bodyW = max(140, currentGeometry.visibleRect.width - ConsolePanelView.earMargin * 2)
         let halfVisible = bodyW * 0.5
         let minStageX = vf.minX + halfVisible + 8 - stageW * 0.5
         let maxStageX = vf.maxX - halfVisible - 8 - stageW * 0.5
@@ -366,12 +566,12 @@ final class BeaconAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         let newOrigin = stageOrigin(
             forDropletCenterX: droplet.midX,
             dropletBottomY: droplet.minY,
-            expandsUpward: newValue
+            expandsUpward: newValue,
+            topInset: newValue ? 0 : currentEffectiveTopInset
         )
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         settings.expandsUpward = newValue
-        hostingView?.expandsUpward = newValue
         panel.setFrameOrigin(newOrigin)
         CATransaction.commit()
     }
@@ -381,6 +581,10 @@ final class BeaconAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     private func handleDragBegan(at globalPoint: CGPoint) {
         // Interruptible: immediately cancel any in-flight spring from its live position!
         springAnimator.cancel()
+        hoverOpenTimer?.invalidate()
+        hoverOpenTimer = nil
+        hoverCloseTimer?.invalidate()
+        hoverCloseTimer = nil
 
         let droplet = currentDropletScreenRect()
         dragStartMouse = globalPoint
@@ -397,32 +601,51 @@ final class BeaconAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 
         var desiredCenterX = dragStartDropletCenterX + dx
         var desiredBottomY = dragStartDropletBottomY + dy
-        let dropletH = currentInteractiveSize.height
+        let dropletH = currentGeometry.visibleRect.height
 
         let screen = screenContaining(point: globalPoint) ?? panel.screen ?? NSScreen.main
         let vf = dockBounds(for: screen)
+        let notch = HardwareNotchMetrics.detect(on: screen)
+        applyNotchMetrics(notch)
 
-        // 1. Liquid Surface-Tension Peel when pulling away from a docked top/bottom edge
+        // 1. Liquid Surface-Tension Peel when pulling away from a docked notch/top/bottom edge
         if !dragDetachedFromEdge && settings.magneticSnap {
             let peelThreshold: CGFloat = 30.0
+            let isTopOrNotch = (dragStartDockEdge == .top || dragStartDockEdge == .notch)
             let pullAway: CGFloat
-            if dragStartDockEdge == .top {
-                pullAway = max(0, -dy) // pulling downward away from top edge
+            if isTopOrNotch {
+                pullAway = max(0, -dy) // pulling downward away from top/notch edge
             } else {
                 pullAway = max(0, dy)  // pulling upward away from bottom edge
             }
 
             if pullAway < peelThreshold {
-                // Progressive rubber-band tension (`apple-design` §9) while liquid neck stretches
                 let resisted = Self.rubberband(overshoot: pullAway, dimension: 56, constant: 0.52)
-                let edgeAnchorBottomY = (dragStartDockEdge == .top) ? (vf.maxY - dropletH) : vf.minY
-                desiredBottomY = (dragStartDockEdge == .top)
-                    ? (edgeAnchorBottomY - resisted)
-                    : (edgeAnchorBottomY + resisted)
-                settings.dockEdge = dragStartDockEdge
-                settings.adhesion = max(0.22, 1.0 - (pullAway / peelThreshold) * 0.78)
-                applyLiveDropletPosition(centerX: desiredCenterX, bottomY: desiredBottomY)
-                return
+                if dragStartDockEdge == .notch, let notch {
+                    // Pulling slightly sideways or down from beneath the hardware notch resists gently before popping out
+                    let sidePull = Self.rubberband(overshoot: dx, dimension: 48, constant: 0.35)
+                    let notchRestTopY = notch.physicalTopY - (notch.height + ConsolePanelView.notchDropGap)
+                    desiredCenterX = notch.centerX + sidePull
+                    desiredBottomY = (notchRestTopY - dropletH) - resisted
+                    if abs(dx) > 48 {
+                        dragDetachedFromEdge = true
+                        NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+                    } else {
+                        settings.dockEdge = .notch
+                        settings.adhesion = max(0.38, 1.0 - (pullAway / peelThreshold) * 0.62)
+                        applyLiveDropletPosition(centerX: desiredCenterX, bottomY: desiredBottomY)
+                        return
+                    }
+                } else {
+                    let edgeAnchorBottomY = isTopOrNotch ? (vf.maxY - dropletH) : vf.minY
+                    desiredBottomY = isTopOrNotch
+                        ? (edgeAnchorBottomY - resisted)
+                        : (edgeAnchorBottomY + resisted)
+                    settings.dockEdge = dragStartDockEdge
+                    settings.adhesion = max(0.22, 1.0 - (pullAway / peelThreshold) * 0.78)
+                    applyLiveDropletPosition(centerX: desiredCenterX, bottomY: desiredBottomY)
+                    return
+                }
             } else {
                 // Surface tension breaks cleanly with a subtle tactile pop!
                 dragDetachedFromEdge = true
@@ -430,16 +653,34 @@ final class BeaconAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             }
         }
 
-        // 2. Live Magnetic Proximity Adhesion when approaching top or bottom bezel of ANY monitor
+        // 2. Live Magnetic Proximity Adhesion (Hardware Notch -> Top Edge -> Bottom Edge)
         let dropletTopY = desiredBottomY + dropletH
-        let distToTop = vf.maxY - dropletTopY
+        let notchRestTopY = notch.map { $0.physicalTopY - ($0.height + ConsolePanelView.notchDropGap) }
+        let distToNotchRest = (notchRestTopY ?? vf.maxY) - dropletTopY
+        let distToMenuTop = vf.maxY - dropletTopY
         let distToBottom = desiredBottomY - vf.minY
-        let magnetZone: CGFloat = 68.0
+        let magnetZone: CGFloat = 72.0
 
-        if settings.magneticSnap && distToTop <= magnetZone && distToTop >= -36 {
-            let proximity = max(0, min(1, 1.0 - max(0, distToTop) / magnetZone))
+        if settings.magneticSnap,
+           let notch,
+           let restTopY = notchRestTopY,
+           distToNotchRest <= magnetZone + 18 && distToNotchRest >= -56,
+           abs(desiredCenterX - notch.centerX) <= 170 {
+            // Pull directly beneath the physical MacBook Pro hardware notch!
+            let proximity = max(0, min(1, 1.0 - max(0, distToNotchRest) / (magnetZone + 18)))
             let pullStrength = proximity * proximity
-            // Gently pull droplet toward flush top edge as concave liquid ears emerge
+            let targetBottomY = restTopY - dropletH
+            desiredBottomY = desiredBottomY + (targetBottomY - desiredBottomY) * (pullStrength * 0.62)
+            desiredCenterX = desiredCenterX + (notch.centerX - desiredCenterX) * (pullStrength * 0.55)
+
+            if settings.expandsUpward {
+                setExpandsUpwardPreservingVisualPosition(false)
+            }
+            settings.dockEdge = .notch
+            settings.adhesion = proximity
+        } else if settings.magneticSnap && distToMenuTop <= magnetZone && distToMenuTop >= -36 {
+            let proximity = max(0, min(1, 1.0 - max(0, distToMenuTop) / magnetZone))
+            let pullStrength = proximity * proximity
             let snappedBottomY = vf.maxY - dropletH
             desiredBottomY = desiredBottomY + (snappedBottomY - desiredBottomY) * (pullStrength * 0.52)
 
@@ -464,8 +705,8 @@ final class BeaconAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             settings.adhesion = 0.0
         }
 
-        // Subtle horizontal center magnet while dragging near screen center (notch alignment)
-        if settings.magneticSnap && abs(desiredCenterX - vf.midX) < 16 {
+        // Subtle horizontal center magnet while dragging near screen center on non-notch screens
+        if settings.magneticSnap && notch == nil && abs(desiredCenterX - vf.midX) < 16 {
             desiredCenterX = desiredCenterX + (vf.midX - desiredCenterX) * 0.35
         }
 
@@ -479,23 +720,48 @@ final class BeaconAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         let dropletH = droplet.height
         let screen = screenContaining(point: globalPoint) ?? panel.screen ?? NSScreen.main
         let vf = dockBounds(for: screen)
+        let notch = HardwareNotchMetrics.detect(on: screen)
+        applyNotchMetrics(notch)
 
         // Apple Designing Fluid Interfaces momentum projection (`d = 0.990`)
         let projX = droplet.midX + Self.project(velocity: velocity.x, decelerationRate: 0.990)
         let projBottomY = droplet.minY + Self.project(velocity: velocity.y, decelerationRate: 0.990)
         let projTopY = projBottomY + dropletH
 
-        let distToTopNow = vf.maxY - droplet.maxY
+        let notchRestTopY = notch.map { $0.physicalTopY - ($0.height + ConsolePanelView.notchDropGap) }
+        let distToNotchRestNow = (notchRestTopY ?? vf.maxY) - droplet.maxY
+        let distToNotchRestProj = (notchRestTopY ?? vf.maxY) - projTopY
+        let distToMenuTopNow = vf.maxY - droplet.maxY
+        let distToMenuTopProj = vf.maxY - projTopY
         let distToBottomNow = droplet.minY - vf.minY
-        let distToTopProj = vf.maxY - projTopY
         let distToBottomProj = projBottomY - vf.minY
 
         let snapThreshold: CGFloat = 76.0
         let finalEdge: DockEdge
         let finalExpandsUpward: Bool
         let targetDropletBottomY: CGFloat
+        var targetCenterX: CGFloat
 
-        if settings.magneticSnap && (distToTopNow < snapThreshold || distToTopProj < 42) && distToTopNow <= distToBottomNow {
+        let bodyW = max(140, currentGeometry.visibleRect.width - ConsolePanelView.earMargin * 2)
+        let halfBody = bodyW * 0.5
+        let minCenterX = vf.minX + halfBody + 10
+        let maxCenterX = vf.maxX - halfBody - 10
+        targetCenterX = max(minCenterX, min(projX, maxCenterX))
+
+        let nearNotchHorizontally = notch.map { abs(droplet.midX - $0.centerX) <= 190 || abs(projX - $0.centerX) <= 170 } ?? false
+
+        if settings.magneticSnap,
+           let notch,
+           let restTopY = notchRestTopY,
+           nearNotchHorizontally,
+           (distToNotchRestNow < snapThreshold + 24 || distToNotchRestProj < 54),
+           distToNotchRestNow <= distToBottomNow {
+            // Tuck laser-centered directly inside/beneath the physical MacBook Pro hardware notch!
+            finalEdge = .notch
+            finalExpandsUpward = false
+            targetCenterX = notch.centerX
+            targetDropletBottomY = restTopY - dropletH
+        } else if settings.magneticSnap && (distToMenuTopNow < snapThreshold || distToMenuTopProj < 42) && distToMenuTopNow <= distToBottomNow {
             finalEdge = .top
             finalExpandsUpward = false
             targetDropletBottomY = vf.maxY - dropletH
@@ -505,20 +771,12 @@ final class BeaconAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             targetDropletBottomY = vf.minY
         } else {
             finalEdge = .floating
-            // Clamp vertically inside visible screen with breathing margin
             let clampedBottom = max(vf.minY + 10, min(droplet.minY, vf.maxY - dropletH - 10))
             targetDropletBottomY = clampedBottom
             finalExpandsUpward = (clampedBottom - vf.minY) < (vf.maxY - (clampedBottom + dropletH))
         }
 
-        // Horizontal target: magnetic snap to center (notch!) or left/right edges, else stay cleanly clamped
-        let bodyW = max(180, currentInteractiveSize.width - ConsolePanelView.earMargin * 2)
-        let halfBody = bodyW * 0.5
-        let minCenterX = vf.minX + halfBody + 10
-        let maxCenterX = vf.maxX - halfBody - 10
-        var targetCenterX = max(minCenterX, min(projX, maxCenterX))
-
-        if settings.magneticSnap {
+        if finalEdge != .notch && settings.magneticSnap {
             if abs(targetCenterX - vf.midX) < 42 {
                 targetCenterX = vf.midX
             } else if abs(targetCenterX - minCenterX) < 28 {
@@ -532,11 +790,21 @@ final class BeaconAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         setExpandsUpwardPreservingVisualPosition(finalExpandsUpward)
 
         let startOrigin = panel.frame.origin
-        let endOrigin = stageOrigin(
-            forDropletCenterX: targetCenterX,
-            dropletBottomY: targetDropletBottomY,
-            expandsUpward: finalExpandsUpward
-        )
+        let endOrigin: CGPoint
+        if finalEdge == .notch, let notch {
+            // Exact top-aligned stage origin flush at physical top pixel (`notch.physicalTopY`)
+            endOrigin = CGPoint(
+                x: round(notch.centerX - ConsolePanelView.stageWidth * 0.5),
+                y: round(notch.physicalTopY - ConsolePanelView.stageHeight)
+            )
+        } else {
+            endOrigin = stageOrigin(
+                forDropletCenterX: targetCenterX,
+                dropletBottomY: targetDropletBottomY,
+                expandsUpward: finalExpandsUpward,
+                topInset: 0
+            )
+        }
 
         settings.dockEdge = finalEdge
         settings.adhesion = (finalEdge == .floating) ? 0.0 : 1.0
@@ -545,7 +813,9 @@ final class BeaconAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
 
-        let anchorY = finalExpandsUpward ? targetDropletBottomY : (targetDropletBottomY + dropletH)
+        let anchorY = (finalEdge == .notch)
+            ? (notch?.physicalTopY ?? vf.maxY)
+            : (finalExpandsUpward ? targetDropletBottomY : (targetDropletBottomY + dropletH))
         settings.saveStagePlacement(
             centerX: targetCenterX,
             anchorY: anchorY,
@@ -562,18 +832,207 @@ final class BeaconAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             },
             onComplete: { [weak self] in
                 self?.updateCurrentScreenHeadroom()
+                self?.reconcileHoverPeekAfterInteraction()
             }
         )
+    }
+
+    // MARK: - Hover-to-Peek State Machine (Collapsed Dynamic Island)
+
+    private func handleManualCollapse() {
+        cancelHoverOpenCloseTimers()
+        stopHoverWatchdog()
+        suppressHoverUntilExit = true
+        settings.isHoverPeeking = false
+        settings.isCompact = true
+    }
+
+    private func handlePointerHoverChanged(inside: Bool) {
+        isPointerInsideDroplet = inside
+
+        if inside {
+            // Cancel any pending collapse smoothly (interruptible!)
+            hoverCloseTimer?.invalidate()
+            hoverCloseTimer = nil
+
+            guard settings.hoverToExpand,
+                  settings.isCompact,
+                  !settings.isHoverPeeking,
+                  !settings.isDragging,
+                  !suppressHoverUntilExit else {
+                return
+            }
+
+            // Short 110ms intentional dwell prevents accidental flicker when sweeping across screen edge
+            hoverOpenTimer?.invalidate()
+            let t = Timer(timeInterval: 0.11, repeats: false) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self,
+                          self.isPointerInsideDroplet,
+                          self.settings.hoverToExpand,
+                          self.settings.isCompact,
+                          !self.settings.isDragging,
+                          !self.suppressHoverUntilExit else { return }
+                    self.settings.isHoverPeeking = true
+                    self.startHoverWatchdog()
+                }
+            }
+            RunLoop.main.add(t, forMode: .common)
+            hoverOpenTimer = t
+        } else {
+            suppressHoverUntilExit = false
+            hoverOpenTimer?.invalidate()
+            hoverOpenTimer = nil
+
+            scheduleHoverCollapseIfNeeded()
+        }
+    }
+
+    private func scheduleHoverCollapseIfNeeded() {
+        guard settings.isHoverPeeking,
+              !settings.isDragging,
+              !settings.isSettingsPopoverOpen else {
+            return
+        }
+
+        hoverCloseTimer?.invalidate()
+        // Smooth 240ms grace before folding back so grazing a corner never slams the list shut
+        let t = Timer(timeInterval: 0.24, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self,
+                      self.settings.isHoverPeeking,
+                      !self.settings.isDragging,
+                      !self.settings.isSettingsPopoverOpen else { return }
+                let mouseLoc = NSEvent.mouseLocation
+                if self.isPointInsideInteractiveScreenRects(mouseLoc, padding: 8) {
+                    self.isPointerInsideDroplet = true
+                    return
+                }
+                self.settings.isHoverPeeking = false
+                self.stopHoverWatchdog()
+            }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        hoverCloseTimer = t
+    }
+
+    /// Lightweight 140ms boundary watchdog active ONLY while hover-peeking, guaranteeing clean fold-back
+    /// even if the user whips the cursor rapidly into another display or fullscreen app.
+    private func startHoverWatchdog() {
+        guard hoverWatchdogTimer == nil else { return }
+        let t = Timer(timeInterval: 0.14, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                guard self.settings.isHoverPeeking else {
+                    self.stopHoverWatchdog()
+                    return
+                }
+                guard !self.settings.isDragging, !self.settings.isSettingsPopoverOpen else { return }
+                let mouseLoc = NSEvent.mouseLocation
+                if self.isPointInsideInteractiveScreenRects(mouseLoc, padding: 10) {
+                    self.isPointerInsideDroplet = true
+                    self.hoverCloseTimer?.invalidate()
+                    self.hoverCloseTimer = nil
+                } else {
+                    self.isPointerInsideDroplet = false
+                    if self.hoverCloseTimer == nil {
+                        self.scheduleHoverCollapseIfNeeded()
+                    }
+                }
+            }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        hoverWatchdogTimer = t
+    }
+
+    private func stopHoverWatchdog() {
+        hoverWatchdogTimer?.invalidate()
+        hoverWatchdogTimer = nil
+    }
+
+    private func cancelHoverOpenCloseTimers() {
+        hoverOpenTimer?.invalidate()
+        hoverOpenTimer = nil
+        hoverCloseTimer?.invalidate()
+        hoverCloseTimer = nil
+    }
+
+    private func cancelAllHoverTimers() {
+        cancelHoverOpenCloseTimers()
+        stopHoverWatchdog()
+    }
+
+    private func reconcileHoverPeekAfterInteraction() {
+        guard settings.isHoverPeeking else { return }
+        if !isPointInsideInteractiveScreenRects(NSEvent.mouseLocation, padding: 10) {
+            isPointerInsideDroplet = false
+            scheduleHoverCollapseIfNeeded()
+        }
     }
 
     private func applyLiveDropletPosition(centerX: CGFloat, bottomY: CGFloat) {
         let origin = stageOrigin(
             forDropletCenterX: centerX,
             dropletBottomY: bottomY,
-            expandsUpward: settings.expandsUpward
+            expandsUpward: settings.expandsUpward,
+            topInset: currentEffectiveTopInset
         )
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         panel.setFrameOrigin(origin)
+        CATransaction.commit()
         updateCurrentScreenHeadroom()
+    }
+
+    /// Smartly fuses into the hardware MacBook notch if available on the current screen (or any connected notched MacBook screen when invoked from menu), else snaps to top-center.
+    func snapToTopOrNotch(preferAnyNotchedScreen: Bool = false) {
+        let currentScreen = panel.screen ?? NSScreen.main ?? NSScreen.screens.first
+        let notchScreen: NSScreen?
+        if HardwareNotchMetrics.detect(on: currentScreen) != nil {
+            notchScreen = currentScreen
+        } else if preferAnyNotchedScreen {
+            notchScreen = NSScreen.screens.first(where: { HardwareNotchMetrics.detect(on: $0) != nil })
+        } else {
+            notchScreen = nil
+        }
+
+        if let notchScreen, let notch = HardwareNotchMetrics.detect(on: notchScreen) {
+            springAnimator.cancel()
+            applyNotchMetrics(notch)
+            setExpandsUpwardPreservingVisualPosition(false)
+
+            let startOrigin = panel.frame.origin
+            let endOrigin = CGPoint(
+                x: round(notch.centerX - ConsolePanelView.stageWidth * 0.5),
+                y: round(notch.physicalTopY - ConsolePanelView.stageHeight)
+            )
+
+            settings.dockEdge = .notch
+            settings.adhesion = 1.0
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            settings.saveStagePlacement(
+                centerX: notch.centerX,
+                anchorY: notch.physicalTopY,
+                dockEdge: .notch,
+                expandsUpward: false
+            )
+
+            panel.orderFrontRegardless()
+            springAnimator.animate(
+                from: startOrigin,
+                to: endOrigin,
+                initialVelocity: .zero,
+                onUpdate: { [weak self] pt in
+                    self?.panel.setFrameOrigin(pt)
+                },
+                onComplete: { [weak self] in
+                    self?.updateCurrentScreenHeadroom()
+                }
+            )
+            return
+        }
+
+        snapToEdge(.top, centerHorizontally: true)
     }
 
     /// Programmatic magnetic snap (used by menu bar & Settings quick-dock buttons).
@@ -587,7 +1046,7 @@ final class BeaconAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 
         setExpandsUpwardPreservingVisualPosition(expandsUp)
 
-        let bodyW = max(180, currentInteractiveSize.width - ConsolePanelView.earMargin * 2)
+        let bodyW = max(140, currentGeometry.visibleRect.width - ConsolePanelView.earMargin * 2)
         let halfBody = bodyW * 0.5
         let targetCenterX = centerHorizontally
             ? vf.midX
@@ -598,7 +1057,8 @@ final class BeaconAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         let endOrigin = stageOrigin(
             forDropletCenterX: targetCenterX,
             dropletBottomY: targetBottomY,
-            expandsUpward: expandsUp
+            expandsUpward: expandsUp,
+            topInset: 0
         )
 
         settings.dockEdge = edge
@@ -650,13 +1110,14 @@ final class BeaconAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         settings.currentScreenEDRHeadroom = headroom
         settings.currentScreenPotentialEDR = potential
         settings.currentScreenName = screen?.localizedName ?? ""
+        applyNotchMetrics(HardwareNotchMetrics.detect(on: screen))
     }
 
     private func applyWindowBehavior() {
         guard let panel else { return }
-        // `.statusBar` level (25) sits cleanly above the Dock band (20) so the droplet can adhere flush to physical pixel 0 along the bottom edge
-        panel.level = settings.alwaysOnTop ? .statusBar : .normal
-        var behavior: NSWindow.CollectionBehavior = [.fullScreenAuxiliary, .stationary]
+        // `.mainMenu + 3` renders seamlessly flush over the MacBook hardware notch and above the Dock band
+        panel.level = settings.alwaysOnTop ? BeaconHUDPanel.aboveMenuBarLevel : .normal
+        var behavior: NSWindow.CollectionBehavior = [.fullScreenAuxiliary, .stationary, .ignoresCycle]
         if settings.allSpaces {
             behavior.insert(.canJoinAllSpaces)
         } else {
@@ -761,14 +1222,21 @@ final class BeaconAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         toggleItem.target = self
         menu.addItem(toggleItem)
 
-        let compactTitle = settings.isCompact ? "展开会话列表" : "收起为灵动水滴条"
+        let compactTitle = settings.isCompact
+            ? "展开会话列表"
+            : (settings.dockEdge == .notch ? "收起为刘海悬浮灯丸" : "收起为灵动水滴条")
         let compactItem = NSMenuItem(title: compactTitle, action: #selector(menuToggleCompact), keyEquivalent: "")
         compactItem.target = self
         menu.addItem(compactItem)
 
         menu.addItem(.separator())
 
-        let topItem = NSMenuItem(title: "吸附到顶部居中（灵动岛）", action: #selector(menuDockTop), keyEquivalent: "")
+        let hasAnyNotch = NSScreen.screens.contains(where: { HardwareNotchMetrics.detect(on: $0) != nil })
+        let topItem = NSMenuItem(
+            title: hasAnyNotch ? "吸附到 MacBook 刘海" : "吸附到顶部居中（灵动岛）",
+            action: #selector(menuDockTop),
+            keyEquivalent: ""
+        )
         topItem.target = self
         menu.addItem(topItem)
 
@@ -803,8 +1271,17 @@ final class BeaconAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     }
 
     @objc private func menuTogglePanel() { togglePanelVisibility() }
-    @objc private func menuToggleCompact() { settings.isCompact.toggle() }
-    @objc private func menuDockTop() { snapToEdge(.top, centerHorizontally: true) }
+    @objc private func menuToggleCompact() {
+        if settings.isCompact {
+            cancelAllHoverTimers()
+            suppressHoverUntilExit = false
+            settings.isHoverPeeking = false
+            settings.isCompact = false
+        } else {
+            handleManualCollapse()
+        }
+    }
+    @objc private func menuDockTop() { snapToTopOrNotch(preferAnyNotchedScreen: true) }
     @objc private func menuDockBottom() { snapToEdge(.bottom, centerHorizontally: false) }
     @objc private func menuToggleDemo() {
         settings.isDemoMode.toggle()
@@ -828,6 +1305,25 @@ final class BeaconAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 self?.applyWindowBehavior()
+            }
+            .store(in: &cancellables)
+
+        settings.$isSettingsPopoverOpen
+            .receive(on: RunLoop.main)
+            .sink { [weak self] isOpen in
+                if !isOpen {
+                    self?.reconcileHoverPeekAfterInteraction()
+                }
+            }
+            .store(in: &cancellables)
+
+        settings.$hoverToExpand
+            .receive(on: RunLoop.main)
+            .sink { [weak self] enabled in
+                if !enabled {
+                    self?.cancelAllHoverTimers()
+                    self?.settings.isHoverPeeking = false
+                }
             }
             .store(in: &cancellables)
     }
