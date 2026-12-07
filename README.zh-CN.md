@@ -4,7 +4,7 @@
 
 # Beacon
 
-**专为 macOS 打造的「液态水滴 · 灵动岛」AI 会话指示台——实时聚合本地 Codex 与 Antigravity 并发会话，任务完成即点亮真正的硬件级 Metal HDR 亮绿指示灯。**
+**专为 macOS 打造的「刘海隐身 + 液态玻璃灯丸」AI 会话指示台——实时聚合本地 Codex 与 Antigravity 并发会话，任务完成即点亮真正的硬件级 Metal HDR 亮绿指示灯。**
 
 <p>
   <a href="https://github.com/initmartin-alt/beacon/releases/latest">
@@ -19,7 +19,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/initmartin-alt/beacon/releases/latest"><strong>下载 v1.0.0</strong></a>
+  <a href="https://github.com/initmartin-alt/beacon/releases/latest"><strong>下载 v1.1.0</strong></a>
   &nbsp;&middot;&nbsp;
   <a href="#核心特性">核心特性</a>
   &nbsp;&middot;&nbsp;
@@ -32,7 +32,7 @@
 
 <br />
 
-<img src="docs/assets/hero.webp" width="100%" alt="Beacon macOS 液态水滴灵动岛效果展示" />
+<img src="docs/assets/hero.webp" width="100%" alt="Beacon 刘海下方半透明液态玻璃灯丸与展开控制台效果展示" />
 
 </div>
 
@@ -42,14 +42,14 @@
 
 当你同时在本地开着五六个 **Codex** 和 **Antigravity** 项目并发跑任务时，很容易在窗口切换里彻底搞混：哪条还在干活、哪条五分钟前早就做完在等你？
 
-**Beacon** 把所有进行中与刚完成的本地会话浓缩成一颗贴在屏幕边缘的**液态玻璃水滴指示台**。会话一做完，条目左侧立即亮起**真正的硬件级 HDR 翡翠绿指示灯**；只要你切回原软件看过该会话（小蓝点消失），列表里的绿灯就会**自动熄灭并清除**。
+**Beacon** 将软件主体完全藏入 MacBook 物理刘海内（日常 0 占用、不挤菜单栏图标），只在刘海正下方独立悬浮一枚**随灯数弹性伸缩的半透明液态玻璃药丸**。会话一做完，对应的灯珠立即点燃为**真正的硬件级 HDR 翡翠绿指示灯**；只要你切回原软件看过该会话（小蓝点消失），绿灯就会**自动熄灭并清除**，全部读完后药丸自动收回刘海隐身。
 
 ---
 
 ## 指示灯状态语言
 
 <div align="center">
-  <img src="docs/assets/states.webp" width="100%" alt="Beacon 四种微 LED 光学状态：完成 HDR 绿灯、运行呼吸琥珀灯、等待确认珊瑚灯、待机哑光" />
+  <img src="docs/assets/states.webp" width="100%" alt="Beacon 四种微 LED 光学状态：完成 HDR 绿灯、运行呼吸琥珀灯、等待确认珊瑚灯、待机隐身" />
 </div>
 
 <br />
@@ -59,7 +59,7 @@
 | **Ready（完成未读）** | **硬件级 Metal HDR 亮绿灯**（`> 1.0×` EDR） | 会话已完成，且原软件内未读小蓝点仍在 | 切回 Codex / Antigravity 阅读后自动消除 |
 | **Running（运行中）** | 柔和琥珀呼吸灯（单时钟 18 FPS） | 模型正在推理或执行工具 | 完成后自动转为 **Ready** 绿灯并置顶 |
 | **Waiting（等待确认）** | 珊瑚橙节奏脉冲灯 | 会话暂停，正在等待用户授权或回复 | 用户操作后恢复为 **Running** |
-| **Standby（待机）** | 熄灭哑光钛金灯珠 | 当前无运行中或未读会话 | 安静待机（~0.1% CPU 占用） |
+| **Standby（待机）** | 隐身收回刘海内 | 当前无运行中或未读会话 | 桌面 0 像素打扰（~0.1% CPU 占用） |
 
 ---
 
@@ -68,22 +68,22 @@
 <table>
   <tr>
     <td width="50%" valign="top">
-      <h3>真正的硬件级 Metal EDR / HDR 绿灯</h3>
-      基于原生 <code>CAMetalLayer</code>（<code>rgba16Float</code> + <code>extendedLinearDisplayP3</code> + <code>wantsExtendedDynamicRangeContent</code>）与自定义光学微 LED 着色器。在 Liquid Retina XDR / HDR 屏幕上发出突破 SDR 白点上限的线性绿光（支持 <code>1.0×–8.0×</code> 实时调节），常亮时 <strong>0 FPS / 几乎 0% GPU 占用</strong>。
+      <h3>刘海隐身收纳 + 动态长度液态玻璃灯丸</h3>
+      在带刘海的 MacBook 上，折叠态主体缩进物理刘海完全隐身，零干扰右上角菜单栏图标；刘海正下方 <code>6pt</code> 处悬浮纯原生 macOS 26 <code>.glassEffect()</code> 半透明液态玻璃灯丸，<strong>有几盏灯药丸就拉多长</strong>（1–8 盏自适应），全部已读后无缝收回刘海。
     </td>
     <td width="50%" valign="top">
-      <h3>1:1 同步原软件「未读小蓝点」</h3>
-      纯只读监测本地会话状态，零侵入、不改配置。只要 Codex 或 Antigravity 里的未读蓝点还在，列表就保持 HDR 亮绿置顶；你在原软件点开看过后，自动丝滑消失。
+      <h3>真正的硬件级 Metal EDR / HDR 绿灯</h3>
+      基于原生 <code>CAMetalLayer</code>（<code>rgba16Float</code> + <code>extendedLinearDisplayP3</code> + <code>wantsExtendedDynamicRangeContent</code>）与自定义光学微 LED 着色器。在 Liquid Retina XDR / HDR 屏幕上发出突破 SDR 白点上限的线性绿光（支持 <code>1.0×–8.0×</code> 实时调节），常亮时 <strong>0 FPS / 几乎 0% GPU 占用</strong>。
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>Liquid Glass 水滴感 + 灵动岛边缘磁吸</h3>
-      在 macOS 26+ 原生启用 <code>.glassEffect()</code> 液态玻璃（macOS 14–15 自动优雅降级为暗色磨砂），拖拽接近屏幕顶边或物理底边（<code>y = 0</code>）时，边角实时拉出内凹水滴吸附耳，支持表面张力橡皮筋拉脱、惯性动量投射、弹簧吸边与触控板微震反馈。
+      <h3>悬停自动展开 + 完成主动弹出</h3>
+      折叠态下鼠标滑过悬浮灯丸（或刘海本身），<code>110ms</code> 后丝滑液态绽放为无框半透明玻璃列表，鼠标移走自动收拢回灯丸；任意会话完成时亦可主动展开提醒。灯丸左右两侧 100% 鼠标穿透，绝不遮挡下方窗口点击。
     </td>
     <td width="50%" valign="top">
-      <h3>上下边缘自动定方向 + 完成主动弹出</h3>
-      采用固定尺寸透明穿透舞台（水滴外 100% 鼠标穿透），窗口尺寸永不抖动漂移。贴顶向下展开、贴底（直接融在 Dock 旁物理底边）向上展开；折叠态下有新会话完成会自动弹性绽放提醒你。
+      <h3>1:1 同步未读蓝点 + 子代理自动过滤</h3>
+      纯只读监测本地 Codex 与 Antigravity 状态，自动剔除内部子代理和一次性 <code>exec</code> 噪音，并清洗项目文件夹装饰前缀。同时支持拖离刘海磁吸到外接屏顶部或物理底边（贴底自动向上展开）。
     </td>
   </tr>
 </table>
@@ -94,7 +94,7 @@
 
 ### 方式一：直接下载预编译版本（Apple Silicon · macOS 14+）
 
-1. 前往 [**GitHub Releases**](https://github.com/initmartin-alt/beacon/releases/latest) 下载 `Beacon-v1.0.0-macos-arm64.zip`。
+1. 前往 [**GitHub Releases**](https://github.com/initmartin-alt/beacon/releases/latest) 下载 `Beacon-v1.1.0-macos-arm64.zip`。
 2. 解压并将 `Beacon.app` 拖入 `/Applications`。
 3. 由于采用开源本地签名（未经过 Apple Developer 公证），首次打开若遇到系统安全提示，在终端执行一次即可：
 
@@ -104,25 +104,25 @@ open /Applications/Beacon.app
 ```
 
 > [!TIP]
-> **立刻试灯**：点水滴上的设置滑块图标（或右键顶部菜单栏图标）开启 **「预览 HDR 绿灯与呼吸灯」**。如果你同时外接了 SDR 显示器和 MacBook Pro，直接把水滴拖到 MacBook 内置 **Liquid Retina XDR** 屏幕上即可激发突破 SDR 上限的超亮真 HDR 绿光。
+> **立刻试灯**：把鼠标移到刘海或悬浮灯丸上展开面板，点设置滑块图标（或右键菜单栏图标）开启 **「预览 HDR 绿灯与呼吸灯」**。如果你同时外接了 SDR 显示器和 MacBook Pro，把 Beacon 停靠在内置 **Liquid Retina XDR** 屏幕即可激发突破 SDR 上限的超亮真 HDR 绿光。
 
-### 方式二：源码一键编译
+### 方式二：源码一键编译安装
 
-零第三方依赖，装有 Xcode Command Line Tools（Swift 5.10+）即可在 ~4 秒内打包出完整 `.app`：
+零第三方依赖，装有 Xcode Command Line Tools（Swift 5.10+）即可在 ~10 秒内编译并原位安装到 `/Applications/Beacon.app`：
 
 ```bash
 git clone https://github.com/initmartin-alt/beacon.git
 cd beacon
 chmod +x Scripts/build_app.sh
-./Scripts/build_app.sh
-open Beacon.app
+./Scripts/build_app.sh --install
+open /Applications/Beacon.app
 ```
 
 ---
 
 ## 底层原理与隐私安全
 
-Beacon **100% 纯本地运行**、**零网络请求**，所有 SQLite 均以严格只读模式（`SQLITE_OPEN_READONLY`）打开，配合 `SQLITE_DONE` 完整性校验、大日志 1 MB 分块倒序流式扫描与双轮防抖稳态机制，绝不干扰或锁定你的工作台数据库。
+Beacon **100% 纯本地运行**、**零网络请求**，所有 SQLite 均以严格只读模式（`SQLITE_OPEN_READONLY`）打开，配合 `SQLITE_DONE` 完整性校验、子代理过滤、大日志 1 MB 分块倒序流式扫描与双轮防抖稳态机制，绝不干扰或锁定你的工作台数据库。
 
 ```mermaid
 flowchart LR
@@ -131,13 +131,13 @@ flowchart LR
     A1["Antigravity (App / IDE / CLI)\n~/.gemini/antigravity*/conversation_summaries.db\n+ annotations/*.pbtxt"]
   end
 
-  subgraph Core["Beacon 引擎（~2% CPU · ~75 MB 内存）"]
-    M["MonitorEngine Actor\n1s 轮询 · 1MB 流式尾扫\n分库锁竞争快照保护"]
+  subgraph Core["Beacon 引擎（~2% CPU · ~55 MB 内存）"]
+    M["MonitorEngine Actor\n1s 轮询 · 1MB 流式尾扫\n子代理过滤与分库锁恢复"]
     S["SessionCoordinator\n双轮防抖稳态 · 完成自动展开"]
   end
 
-  subgraph UI["液态水滴舞台"]
-    G["Liquid Glass 灵动岛\n顶部/底部物理磁吸弹簧"]
+  subgraph UI["多区域穿透液态玻璃舞台"]
+    G["刘海隐身悬浮灯丸\n悬停展开 · 边缘弹簧物理"]
     H["Metal CAMetalLayer\nrgba16Float 广色域 HDR 绿灯"]
   end
 
@@ -161,15 +161,15 @@ flowchart LR
 在终端查看实时识别到的会话和各屏幕的 EDR 硬件峰值动态范围：
 
 ```bash
-./Beacon.app/Contents/MacOS/Beacon --dump
+/Applications/Beacon.app/Contents/MacOS/Beacon --dump
 ```
 
 ```text
 Sources/Beacon/
-├── BeaconApp.swift                  # 固定透明穿透舞台 NSPanel、60fps 磁吸弹簧物理与菜单栏
+├── BeaconApp.swift                  # 多区域穿透舞台 NSPanel、悬停展开、60fps 磁吸弹簧物理
 ├── Models/
-│   ├── SessionItem.swift            # 统一会话模型与优先级排序（Ready > Waiting > Running）
-│   └── AppSettings.swift            # 持久化配置（HDR 亮度、停靠边缘、未读时间窗、自动展开）
+│   ├── SessionItem.swift            # 统一会话模型、项目名清洗与优先级排序
+│   └── AppSettings.swift            # 持久化配置（HDR 亮度、悬停展开、刘海几何、自动展开）
 ├── Monitors/
 │   ├── SQLiteReader.swift           # 严格只读 SQLite3 C 封装与 SQLITE_DONE 锁竞争校验
 │   ├── CodexMonitor.swift           # state_5.sqlite + thread_read_receipts + 1MB 分块尾扫
@@ -177,9 +177,9 @@ Sources/Beacon/
 │   └── SessionCoordinator.swift     # 后台轮询 Actor、防抖稳态与完成自动展开触发器
 └── Views/
     ├── HDRIndicatorView.swift       # CAMetalLayer rgba16Float EDR/HDR 微 LED 着色器与共享时钟
-    ├── LiquidIslandShape.swift      # 可动画内凹吸附耳水滴路径与 Liquid Glass 材质封装
-    ├── ConsolePanelView.swift       # 灵动岛展开/收起控制台与直接手势拖拽层
-    ├── SessionRowView.swift         # 会话列表行、悬停快捷操作与按压微反馈
+    ├── LiquidIslandShape.swift      # 可动画内凹水滴路径与纯原生 macOS 26 Liquid Glass 封装
+    ├── ConsolePanelView.swift       # 刘海悬浮动态灯丸、无框展开控制台与直接手势拖拽层
+    ├── SessionRowView.swift         # 无框会话行、单色悬停快捷操作与按压微反馈
     └── SettingsPopoverView.swift    # 实时 XDR 动态范围读数、HDR 亮度滑块与快捷停靠设置
 ```
 
